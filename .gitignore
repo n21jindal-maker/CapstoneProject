@@ -1,0 +1,62 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
+
+# Data & corpus (large files, not for VCS)
+data/corpus/
+data/reviews/*.json
+data/reviews/*.jsonl
+logs/
+
+# Vector store
+chroma_db/
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Coverage
+.coverage
+htmlcov/
+.pytest_cache/
+
+# MyPy
+.mypy_cache/
+
+# Ruff
+.ruff_cache/
+
+# Credentials
+credentials.json
+token.json
+*.pem
+*.key
+
+# Alembic
+migrations/versions/*.pyc
+
+
+# Local backups
+*.bak
+*.db.*

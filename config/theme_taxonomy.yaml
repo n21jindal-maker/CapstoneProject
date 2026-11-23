@@ -1,0 +1,58 @@
+# Shared theme taxonomy (architecture §4.4, ADR-8).
+# Used by the review Clusterer, the Pattern Agent, the support-signal tracker and
+# the canonical-explainer matcher. Cluster key = "<theme_id>:<subtopic>".
+#
+# Bump `version` on any change: it breaks week-on-week comparability and the
+# pulse reports the change.
+
+version: 1
+
+themes:
+  onboarding_kyc:
+    label: "Onboarding & KYC"
+    description: "Account opening, KYC verification, document upload"
+    subtopics:
+      general: {}
+
+  payments_sip:
+    label: "Payments & SIP debits"
+    description: "SIP debits, mandates, payment failures, double debits"
+    subtopics:
+      general: {}
+
+  fees_charges:
+    label: "Fees & charges"
+    description: "Any fee or charge confusion"
+    subtopics:
+      # `keywords` drive deterministic canonical matching (architecture §8.6).
+      # A subtopic with no keywords is never matched to a canonical explainer.
+      exit_load:
+        keywords: ["exit load", "exit-load", "exit charge", "redemption charge"]
+      expense_ratio:
+        keywords: ["expense ratio", "total expense ratio", "ter", "fund management charge"]
+      stamp_duty:
+        keywords: ["stamp duty"]
+      other_charges:
+        keywords: []
+
+  statements_tax:
+    label: "Statements & tax reports"
+    description: "Account statements, capital-gains reports, tax documents"
+    subtopics:
+      general: {}
+
+  withdrawals:
+    label: "Withdrawals & redemptions"
+    description: "Redemptions, payout delays, withdrawal status"
+    subtopics:
+      general: {}
+
+  other:
+    label: "Other"
+    description: "Praise, rating-only reviews, unrelated app UX, unclassifiable"
+    reportable: false
+    subtopics:
+      general: {}
+
+# Raise a `taxonomy_review` warning when this share of a window lands in `other`.
+other_share_warning: 0.30

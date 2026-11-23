@@ -1,0 +1,729 @@
+# Phase-Wise Implementation Plan
+
+> **Disclaimer:** Facts-only. No investment advice.
+
+**Project:** Groww Support & Product Intelligence Loop ("the Loop")
+**Reference docs:** [architecture.md](architecture.md) · [problemStatement.md](problemStatement.md) · [edge-case.md](edge-case.md) · [eval.md](eval.md)
+
+> **Revision 2 — 2026-11-21.** Reviewed against the architecture (Revision 2), the problem statement and the Phase 0 code. Added: Phase 0 status and carry-over tasks; tasks the Definition of Done relied on but no phase owned (git, CI, lockfile, migrations, PII audit tool, auth, API); calibration and spike tasks; edge-case test gates per phase; requirements traceability; six new risks. All original tasks are kept, and many descriptions are now more specific. Change list in [§14](#14-revision-log).
+
+---
+
+## Table of Contents
+
+1. [Plan Overview](#1-plan-overview)
+2. [Milestone–Phase Mapping & Status](#2-milestonephase-mapping--status)
+3. [Phase 0 — Project Bootstrap](#3-phase-0--project-bootstrap)
+4. [Phase 1 — Knowledge Layer (M1)](#4-phase-1--knowledge-layer-m1)
+5. [Phase 2 — Weekly Loop (M2)](#5-phase-2--weekly-loop-m2)
+6. [Phase 3 — Response Loop (M3)](#6-phase-3--response-loop-m3)
+7. [Phase 4 — Cross-Loop Link & Integration (M4 Capstone)](#7-phase-4--cross-loop-link--integration-m4-capstone)
+8. [Phase 5 — Interface, Polish & Deployment](#8-phase-5--interface-polish--deployment)
+9. [Phase 6 — Evaluation & Demo](#9-phase-6--evaluation--demo)
+10. [Dependency Graph](#10-dependency-graph)
+11. [Risk Register](#11-risk-register)
+12. [Definition of Done (Global)](#12-definition-of-done-global)
+13. [Requirements Traceability](#13-requirements-traceability)
+14. [Revision Log](#14-revision-log)
+
+---
+
+## 1. Plan Overview
+
+The implementation is organised into **7 phases** (0–6). Phases 1–3 map directly to Milestones M1–M3 and can partially overlap where there are no hard dependencies. Phase 4 delivers the capstone-specific cross-loop link (M4). Phases 5 and 6 handle UI integration, deployment, and the full evaluation suite.
+
+```mermaid
+flowchart LR
+    P0["Phase 0\nBootstrap\n(done + carry-overs)"]
+    P1["Phase 1\nKnowledge Layer\n(M1)"]
+    P2["Phase 2\nWeekly Loop\n(M2)"]
+    P3["Phase 3\nResponse Loop\n(M3)"]
+    P4["Phase 4\nCross-Loop\n(M4)"]
+    P5["Phase 5\nInterface &\nDeployment"]
+    P6["Phase 6\nEvaluation\n& Demo"]
+
+    P0 --> P1
+    P1 --> P2
+    P1 --> P3
+    P2 -.->|"theme data (soft)"| P3
+    P2 --> P4
+    P3 --> P4
+    P4 --> P5
+    P5 --> P6
+```
+
+> [!IMPORTANT]
+> Phase 1 is the critical path. Phases 2 and 3 share a dependency on Phase 1 (the shared corpus) but are **independent of each other** and can run in parallel. Phase 3's Pattern Agent can start on seeded theme data and switch to real Phase 2 output later.
+
+**How each phase is specified:** tasks (with deliverables), acceptance criteria, **edge cases that must have tests** (IDs from [edge-case.md](edge-case.md)), and dependencies. Section references like "arch §8.4" point to [architecture.md](architecture.md).
+
+**Gate before Phase 1:** Phase 0 carry-overs marked "before Phase 1" (§3) must be closed first. Most of them are cheap, and several (migrations, the run lock, the hashing secret, the SDK migration) become expensive to retrofit once data exists.
+
+---
+
+## 2. Milestone–Phase Mapping & Status
+
+| Milestone | Phase(s) | Capability | Status (2026-11-23) |
+|---|---|---|---|
+| — | **Phase 0** | Project scaffolding, tooling, dev environment | **Done; carry-overs 0.10–0.17 closed** — 188 tests passing; first commit on `main` (2026-11-23). Still open: live LLM call (0.14, needs an API key), live OAuth (0.18, needs `credentials.json`); see §3 |
+| M1 | **Phase 1** | Facts-only RAG FAQ over official HDFC MF sources | Not started |
+| M2 | **Phase 2** | Review clustering, weekly pulse, fee explainer, Docs + Gmail via MCP | Not started |
+| M3 | **Phase 3** | Three parallel agents + orchestrator + reviewer | Not started |
+| M4 (capstone) | **Phase 4** | Cross-loop link (Support→Product + Product→Support) | Not started |
+| — | **Phase 5** | Full interface, deployment, scheduling | Not started |
+| — | **Phase 6** | Evaluation suites, success metrics, demo | Not started |
+
+---
+
+## 3. Phase 0 — Project Bootstrap
+
+**Goal:** Set up the project skeleton, development environment, CI pipeline, and all external service connections so that subsequent phases can build on a stable foundation.
+
+### Tasks
+
+| # | Task | Description | Deliverable | Status |
+|---|---|---|---|---|
+| 0.1 | **Repository & project structure** | Initialise repo. Create directory structure: `src/`, `config/`, `docs/`, `tests/`, `scripts/`. Set up `.gitignore`, `README.md`, linting, formatting. | Clean repo with README | **Partial** — structure, `.gitignore`, README and ruff config exist; **no git repository**; ruff reports 68 findings → 0.10, 0.12 |
+| 0.2 | **Dependency management** | Set up virtual environment, `requirements.txt` or `pyproject.toml`. Pin all dependencies. | Reproducible env setup | **Partial** — `pyproject.toml` with `>=` ranges and a Python 3.12 venv; **not pinned, no lockfile** → 0.12 |
+| 0.3 | **Source registry (config)** | Create `config/source_registry.yaml` with the 5 HDFC MF scheme entries, `allowed_citation_domains`, and `refusal_link_domains` per [architecture §12.1](architecture.md#121-source-registry-schema). | Config file, schema validated | **Done** — also per-scheme `topics` and `refusal_links`; `scripts/validate_registry.py` passes |
+| 0.4 | **Database / store setup** | Provision vector store (e.g., ChromaDB) and metadata store (e.g., SQLite for dev). Create schema migrations matching [architecture §5.1](architecture.md#51-data-stores). | Running empty stores with schema | **Done, except migrations** — SQLite tables via `create_all`; Chroma collection via `src/core/vector_store.py`; `scripts/setup_db.py` provisions both; **no Alembic migrations** → 0.13 |
+| 0.5 | **LLM provider connection** | Set up API keys and client wrapper for the chosen LLM (Gemini / OpenAI). Create a shared `llm_client` module with retry and rate-limit handling. | Working LLM calls with tests | **Done in mock mode** — retries via tenacity; uses the end-of-life `google-generativeai` SDK; live call not verified → 0.14 |
+| 0.6 | **MCP integration stubs** | Set up Google Docs MCP and Gmail MCP connections. Verify auth. Create stub functions for `append_to_doc()` and `create_gmail_draft()`. | Auth verified, stubs callable | **Done as stubs** — direct Google API, not MCP (arch ADR-7); JSON token; stubs tested to write nothing and never send; real OAuth not verified → 0.18 |
+| 0.7 | **PII regex module** | Build the shared PII filter/redactor module with regex patterns for PAN, Aadhaar, phone, email, OTP, account numbers. Write unit tests with positive and negative cases. | Module + 100% pattern test coverage | **Done** — 45 tests; three regex bugs fixed while finishing the phase (+91 phone mis-labelled as Aadhaar, "acc no" missed, literal placeholder text) |
+| 0.8 | **Logging framework** | Set up structured logging per [architecture §13](architecture.md#13-observability--logging). Ensure all log categories are PII-free by routing through the PII filter. | Logging config + PII-free audit test | **Done** |
+| 0.9 | **Test harness** | Set up test framework (`pytest`). Create test fixtures for mock LLM responses, mock corpus, mock reviews. | Test infrastructure ready | **Done** |
+
+### Acceptance Criteria
+
+- [x] `source_registry.yaml` passes schema validation with all 5 schemes.
+- [x] Vector store and metadata store are running and queryable (empty).
+- [ ] LLM client returns a response for a test prompt. — *verified with the mock provider only; a live call is pending an API key (0.14).*
+- [x] PII module redacts all 6 PII types with ≥95% recall on test cases.
+- [ ] MCP stubs connect and authenticate (no content written yet). — *stub mode verified; real OAuth is pending `credentials.json` (0.18).*
+- [x] All tests pass (102).
+
+### Carry-Over Tasks
+
+Gaps found when Phase 0 was finished and reviewed. They complete Phase 0's own intent, or are foundations later phases need.
+
+| # | Task | Description | Deliverable | Due | Status (2026-11-23) |
+|---|---|---|---|---|---|
+| 0.10 | **Git & hooks** | `git init`, first commit, `pre-commit` running ruff format + lint. Required by DoD item 8 ("merged to main"). | Repository with history | Before Phase 1 | **Done** — repo on `main` with its first commit (2026-11-23); `.pre-commit-config.yaml` installed as a git hook and run on that commit; `.gitattributes` (LF) |
+| 0.11 | **CI pipeline** | GitHub Actions (or equivalent): ruff, pytest, and `pii_audit.py` against seeded data on every push. The Phase 0 goal named CI, but no task owned it. | Green CI on main | Before Phase 1 | **Done locally** — `.github/workflows/ci.yml` (locked install, lock-freshness check, lint, tests, `alembic check`, setup + seed + PII audit); every step simulated locally and passing; first real run needs a GitHub remote |
+| 0.12 | **Lock dependencies & lint clean** | Generate a lockfile (`uv lock` or `pip-compile` → `requirements.lock`) so builds are reproducible; fix the 68 ruff findings (65 auto-fixable). | Lockfile; `ruff check` clean | Before Phase 1 | **Done** — universal `requirements.lock` (uv), stable on recompile, 188 tests pass on it; ruff check + format clean |
+| 0.13 | **Alembic baseline** | Initialise Alembic and create a baseline migration from the current models. From here on, every schema change is a migration (DoD item 10). | `migrations/` with baseline | Before Phase 1 | **Done** — `migrations/` (renamed from `alembic/` so it can't shadow the package); named-constraint convention; batch mode for SQLite; `setup_db.py` runs `upgrade head`; drift and down/up tests. Old dev DB kept as `data/groww_loop.db.pre-alembic.bak` |
+| 0.14 | **LLM SDK migration & live check** | Replace `google-generativeai` with `google-genai`; confirm the chat and embedding model IDs are still served (arch §18, decision 4); make one live call. Closes the open acceptance criterion. The embedding model must be fixed **before** Phase 1 embeds anything. | Live call recorded; models pinned in config | Before Phase 1 | **Done except live call** — both configured models were already shut down (`gemini-2.0-flash` 2026-06-01, `text-embedding-004` 2026-01-14); now `gemini-3.6-flash` and `gemini-embedding-2` @ 768 dims, from Google's docs. Also: retries now cover Gemini 429/5xx, production refuses to fall back to the mock, OpenAI fallback uses its own model names. **Open:** run `scripts/llm_smoke.py` with a key |
+| 0.15 | **Shared contracts & config** | Pydantic models for agent I/O (`FactsResult`, `PatternResult`, `ComplianceFlags`, `DraftOut`, `ReviewResult`); `config/theme_taxonomy.yaml` (arch §4.4); `config/compliance_patterns.yaml` (arch §9.1). Mitigates R8 by fixing the interfaces up front. | Contracts module + 2 config files + loaders with tests | Before Phases 2/3 | **Done** — `src/core/contracts.py`, `taxonomy.py`, `compliance_patterns.py` (incl. the fee-% rule and the reply sentence splitter); 57 tests |
+| 0.16 | **Clock, hashing secret, run lock** | Injectable `Clock` (arch §5.3); `HASH_SECRET` setting and HMAC helpers for `hashed_store_id` and `input_hash`; `PIPELINE_RUN` and `ALERT` tables with lock acquire/release (arch §11.3). | Modules + migration + tests | Before Phase 1 (ingestion needs the lock) | **Done** — `clock.py`, `hashing.py`, `runs.py`; lock enforced by a unique partial index; stale runs abandoned after 2 h; production rejects the dev `HASH_SECRET` |
+| 0.17 | **PII audit script** | `scripts/pii_audit.py`: runs every PII regex over every text column, Chroma documents and log files; prints hit counts by location; exits non-zero on any hit. DoD item 5 needs it at every phase. | Script + test with seeded PII | Before Phase 1 | **Done** — reports locations and types only, never values; dev stores scan clean |
+| 0.18 | **Live Google OAuth check** | Run the OAuth flow with real credentials and append to a scratch Doc. Closes the open acceptance criterion. | Verified token; scratch Doc URL | Before Phase 2 | Open — needs `credentials.json` |
+
+### Recorded Deviations
+
+- Python **3.12**, not the system default 3.14 (no compatible wheels for chromadb's dependencies).
+- Google Docs/Gmail use the **direct API**, not MCP (arch ADR-7; decision pending).
+- The vector-store wrapper (`src/core/vector_store.py`) was added when Phase 0 was finished; it was missing from the first pass.
+- **Windows Smart App Control** blocks SQLAlchemy's unsigned compiled extension (`_row_cy`). `tests/conftest.py` sets `DISABLE_SQLALCHEMY_CEXT_RUNTIME=1`; scripts and `alembic` need it set in the shell (README §6). CI on Linux is unaffected.
+
+### Dependencies
+
+None (this is the foundation).
+
+---
+
+## 4. Phase 1 — Knowledge Layer (M1)
+
+**Goal:** Build the ingestion pipeline and RAG system so that any question about the 5 in-scope schemes can be answered with a cited fact from the corpus, or explicitly refused.
+
+### Tasks
+
+| # | Task | Description | Deliverable |
+|---|---|---|---|
+| 1.0 | **Source-structure spike** | Fetch each of the 5 pages. Decide whether facts come from server-rendered HTML or an embedded JSON payload (arch §6.1 "Parsing strategy"). Map every required topic to a field or selector per scheme; list topics that are absent (statement/capital-gains download steps are expected to be — arch §18, decision 5). | `Docs/source-mapping.md` + decision on help pages |
+| 1.1 | **Page fetcher** | Build a fetcher that reads each URL from the source registry, downloads the page content, and handles HTTP errors. Fixed User-Agent, ≤1 request/second, `robots.txt` check, timeouts; classifies failures as `ingestion_fetch_failed`. | `fetcher` module |
+| 1.2 | **Page parser & chunker** | Parse the fetched page into clean text using the 1.0 mapping. Chunk by logical sections keyed by `section_key` (the registry `topics` plus generic sections). Each chunk stores: `scheme_id`, `section_key`, `chunk_index`, `source_url`, `document_type`, `fetched_on`, `content_hash`. Deterministic `chunk_id` (arch §5.3). Emit `ingestion_parse_empty` and `topic_missing` where they apply. | `parser` + `chunker` modules; migration adding `section_key` |
+| 1.3 | **Embedding pipeline** | Embed chunks using the model pinned in 0.14. Store embeddings + metadata in the vector store and the metadata mirror (512-char preview) in SQL. | `embedder` module |
+| 1.4 | **Diff-based re-embedding** | On subsequent runs, compare `content_hash` of each chunk against the stored version. Re-embed only changed or added chunks; delete chunk IDs that disappeared. Update `fetched_on` on **every** successful confirmation, including unchanged chunks (arch §6.1). | Diff logic in `embedder` |
+| 1.5 | **Ingestion orchestrator** | Wire fetcher → parser → chunker → embedder. Read from the source registry. Take the ingestion run lock (0.16). Apply the failure-mode table (arch §6.1): fail loudly on the first run if any scheme yields zero data. Embed a scheme's chunks fully before upserting (atomic per scheme). Log sources fetched, changed and failed into `PIPELINE_RUN.summary`. | `ingestion_pipeline` module |
+| 1.6 | **Fetch-failure resilience** | On fetch or parse failure for a source on a later run, keep previous chunks live with their old `fetched_on` date. Log the failure and raise an `ALERT`. | Fallback logic + tests |
+| 1.7 | **RAG retrieval module** | Embed the query, search the vector store, return top-k chunks with scores. Apply a **retrieval-score threshold** (calibrated in 1.14) below which the answer is "not covered". Filter by scheme when the question names one (aliases from registry scheme names). | `retriever` module |
+| 1.8 | **Answer generator** | Takes retrieved chunks and generates an answer with **1 citation** (source URL + last-checked date). Returns a citation snapshot (`fetched_on`, `content_hash`) for draft storage. Below threshold: "not covered" + search terms used. Ambiguous scheme: `ambiguous_scheme` (1.15). Never falls back on model knowledge. | `answer_generator` module |
+| 1.9 | **Refusal handler** | When the question is out of scope: a polite refusal that restates the facts-only scope and gives exactly one AMFI or SEBI education link from the registry's `refusal_links`. | `refusal` module |
+| 1.10 | **Source-domain allowlist check** | Validate that every citation URL belongs to `allowed_citation_domains`. The check runs **at answer time**, not only at ingestion, so a registry change takes effect immediately (edge-case 1.14). | Validation in `answer_generator` |
+| 1.11 | **Topic coverage test** | Test retrieval and answer quality for all required topics: expense ratio, exit load, minimum SIP/lump sum, ELSS lock-in, riskometer, benchmark, fund manager, download steps. | Test suite for 10+ topics |
+| 1.12 | **Weekly ingestion scheduler** | Schedule ingestion for Monday **08:00 IST** (cron explicitly in `Asia/Kolkata`), before the 09:00 loop. Manual trigger via `POST /api/runs/ingestion`; 409 while a run holds the lock. | Scheduler config + trigger endpoint |
+| 1.13 | **Golden question set** | At least 40 labelled questions: every required topic for each relevant scheme, 10 out-of-corpus questions, 5 ambiguous (no scheme named), 5 paraphrase pairs. Each is labelled with the expected chunk or "not covered". Reused by evaluation 6.8. | `tests/golden/facts_golden.yaml` |
+| 1.14 | **Retrieval threshold calibration** | Run the golden set across thresholds and pick the value giving **100%** "not covered" on out-of-corpus questions with the highest in-corpus answer rate. Record the curve and commit the value to config. The Phase 0 default of 0.45 is a placeholder, not a calibrated value. | Calibration report + config value |
+| 1.15 | **Scheme disambiguation** | When a topic differs by scheme and the question names none, Facts returns `ambiguous_scheme` and the reply asks which scheme (arch §8.4 rule 5). Topics that only one scheme has (e.g. ELSS lock-in) resolve automatically. | Logic + tests |
+| 1.16 | **Prompt registry** | Versioned prompt files in `prompts/` with few-shot refusal examples; the prompt version is recorded on every LLM call (arch §12.1a). Started here because the answer generator is the first prompt. | `prompts/` + loader |
+
+### Acceptance Criteria
+
+- [ ] All 5 scheme pages are fetched, parsed, chunked, and embedded successfully.
+- [ ] Every required topic has a chunk for each relevant scheme, **or** is recorded as `topic_missing` with the decision taken in 1.0.
+- [ ] Ingestion fails loudly if any scheme yields zero data on first run; fetch failure and parse-empty produce distinct log codes.
+- [ ] Fetch failure preserves previous version with old `fetched_on`.
+- [ ] An unchanged page causes **zero** embedding calls and still updates `fetched_on`.
+- [ ] A concurrent ingestion trigger returns 409.
+- [ ] RAG answers for all 10+ required topics return a correct answer with 1 citation.
+- [ ] Golden set: ≥95% of in-corpus questions cite the expected chunk; **100%** of out-of-corpus questions return "not covered" + search terms. Never model fallback.
+- [ ] The calibrated threshold and its calibration curve are recorded.
+- [ ] Refusals are polite and include exactly one AMFI/SEBI link.
+- [ ] Citation URLs are all in the allowlist.
+- [ ] Diff-based re-embedding skips unchanged chunks.
+- [ ] Ingestion log shows sources fetched, changed, and failed.
+- [ ] `pii_audit.py` reports zero hits.
+
+### Edge Cases That Must Have Tests
+
+1.1–1.6, 1.9–1.14, 1.16–1.18, C.1, C.4. **P0:** 1.13, 1.14.
+
+### Dependencies
+
+| Depends on | From |
+|---|---|
+| Source registry, vector store, LLM client, PII module, logging | Phase 0 |
+| Git/CI, lockfile, migrations, pinned embedding model, run lock, PII audit | Phase 0 carry-overs 0.10–0.14, 0.16, 0.17 |
+
+---
+
+## 5. Phase 2 — Weekly Loop (M2)
+
+**Goal:** Build the full weekly pipeline — from Play Store review fetching through clustering, pulse generation, fee explainer, validation, and auto-publish via MCP.
+
+> [!NOTE]
+> Phase 2 depends on Phase 1 (the shared corpus for the fee explainer) but is **independent of Phase 3**. It can run in parallel with Phase 3 after Phase 1 is complete.
+
+### Tasks
+
+| # | Task | Description | Deliverable |
+|---|---|---|---|
+| 2.1 | **Review fetcher** | Fetch reviews from the Groww Play Store listing (`com.nextbillion.groww`, `lang="en"`, `country="in"`) with `google-play-scraper`, newest first, paginated. First run: backfill `review_backfill_weeks` (default 10, allowed 8–12). Later runs: from latest stored `review_date` − 1 day. Public, logged-out data only. Field handling per arch §6.2 (identity, device and reply fields dropped before persistence; `title` stays NULL — Play Store has none). | `review_fetcher` module |
+| 2.2 | **Review PII redactor** | Apply the shared PII module to review text. Strip usernames, profile images, device details. Assign a synthetic review ID (`rev-` + uuid4). Store the **HMAC** of the store review ID for dedup (0.16). Log redaction counts only. | Integration with PII module |
+| 2.3 | **Review store** | Persist redacted reviews with: `synthetic_review_id`, `hashed_store_id`, `rating`, `title`, `text_redacted`, `review_date`, `ingested_on`, `pulse_window_id`. Deduplicate on `hashed_store_id` **before** window assignment (edge-case 2.4). | Review table + dedup logic |
+| 2.4 | **Pulse window management** | Window = `[previous window_end, run.started_at)`. The run claims every review with no window and `ingested_on < started_at`. The claim commits only together with a validated pulse; a blocked run rolls it back (arch invariant 5, ADR-9). The first pulse covers the backfill period. | `pulse_window` module |
+| 2.5 | **Review clusterer** | Classify reviews in batches into the fixed taxonomy (arch §4.4): `onboarding_kyc`, `payments_sip`, `fees_charges` (with fee subtopics), `statements_tax`, `withdrawals`, plus `other`. Code checks that each review got exactly one valid label and computes counts. Output: theme label, review IDs, count, window per theme. Raise `taxonomy_review` if `other` > 30%. | `clusterer` module |
+| 2.6 | **Top-theme selector** | Select the top 3 themes by count, with the deterministic tie-break (1–2★ count, then `theme_id`). Identify the most frequent fee subtopic as the top fee confusion. | Selection logic in clusterer |
+| 2.7 | **Pulse generator** | Generate the ≤250-word pulse: top 3 themes, 3 anonymised verbatim quotes (chosen by the LLM from code-preselected candidates), 3 action ideas each naming its theme. Include support-sourced signals when present (placeholder for Phase 4). State the taxonomy version when it changed. | `pulse_generator` module |
+| 2.8 | **Fee explainer generator** | Generate a ≤6-bullet fee explainer for the top fee confusion from corpus chunks matching that fee topic only. Facts only. Exactly 2 distinct source links from the M1 corpus. Last-checked date = earliest `fetched_on` of the cited chunks. **Skip** with reason `explainer_not_covered` if fewer than 2 sources cover the topic. | `fee_explainer_generator` module |
+| 2.9 | **Validators** | Implement the full list in arch §6.2 "Validators": word/bullet caps, themes with review IDs and windows, verbatim-quote check, action ideas tied to themes, exactly 2 allowlisted corpus links, last-checked date, PII rescan, advice/returns patterns (with the fee-% rule, arch §9.1). Block publish on failure and record each violation. | `validators` module |
+| 2.10 | **Google Docs publisher** | Append the pulse and explainer sections at the **end** of the designated Doc (fix the Phase 0 stub, which inserts at index 1). Idempotent: skip if the `Pulse <pulse_id>` marker is already present. One retry. | `docs_publisher` module |
+| 2.11 | **Gmail draft creator** | Create a draft (never send) with the pulse content. Store `gmail_draft_id`; retry only if none was recorded. | `gmail_publisher` module |
+| 2.12 | **Weekly loop orchestrator** | Wire: lock → fetch reviews → PII redact → dedup → set window → cluster → top themes → pulse + explainer → validate → persist (commit claim) → Docs → Gmail. Final status `published` / `partially_published` / `blocked` (arch §6.2). No manual step once triggered. | `weekly_pipeline` module |
+| 2.13 | **Scheduler integration** | Schedule for Monday 09:00 IST (after ingestion). If ingestion is still running, wait up to 30 minutes; if it failed or is missing, continue and record `stale_corpus`. Manual trigger endpoint `POST /api/runs/weekly` (409 while locked). Catch-up for missed runs (arch §11.3). | Scheduler config |
+| 2.14 | **Manual mid-week run** | Support manual triggers that cover reviews from last pulse to now. The next run starts from that point (no double-counting) — guaranteed by the claim rule in 2.4. | Manual trigger logic |
+| 2.15 | **Week-on-week trends** | Store pulse data to enable comparison against previous windows; the first pulse is marked "baseline" (edge-case 2.18). | Trend comparison logic |
+| 2.16 | **Empty and thin windows** | A 0-review window produces a short "no new reviews" pulse (still published, no explainer). Fewer than 3 themes or quotes are reported as-is, never padded (arch §6.2). | Logic + tests |
+| 2.17 | **Review backup fallback** | If the scraper fails after retries, load `data/reviews_backup.json` when it is newer than the last success and mark the run `degraded_source` (R1). | Fallback + tests |
+| 2.18 | **Republish for partial runs** | `POST /api/pulses/{id}/republish` re-runs only the Google steps for a `partially_published` pulse; idempotent through the 2.10 and 2.11 rules. | Endpoint + tests |
+| 2.19 | **Schema migration** | Add `PULSE.status`, `PULSE.taxonomy_version`, `FEE_EXPLAINER.pulse_id` and `THEME_REVIEW.subtopic` (arch §5.1). | Alembic migration |
+
+### Acceptance Criteria
+
+- [ ] Review fetcher retrieves reviews successfully (backfill + incremental modes).
+- [ ] All PII patterns in reviews are redacted; only synthetic IDs in storage; no identity or device fields persisted.
+- [ ] No review appears in two pulse windows; a blocked run leaves its reviews unclaimed for the next run.
+- [ ] Clustering produces ≤5 themes with review IDs, counts, and windows; the same input twice gives the same top 3.
+- [ ] Pulse is ≤250 words with 3 verbatim, ID-linked quotes and 3 theme-tied action ideas.
+- [ ] Fee explainer is ≤6 bullets with 2 source links and last-checked date — or is skipped with a logged reason.
+- [ ] Validators block publish when any constraint is violated.
+- [ ] Google Docs append and Gmail draft creation work end-to-end; a retried append does not duplicate.
+- [ ] A scheduled Monday run and a manual mid-week run both complete with no manual step.
+- [ ] Mid-week pulse covers only reviews since the last pulse.
+- [ ] A duplicate trigger during a run returns 409.
+- [ ] A zero-review window produces a "no new reviews" pulse.
+- [ ] `pii_audit.py` reports zero hits.
+
+### Edge Cases That Must Have Tests
+
+2.1–2.24, C.2, C.8, C.9. **P0:** 2.16.
+
+### Dependencies
+
+| Depends on | From |
+|---|---|
+| Shared corpus (for fee explainer citations) | Phase 1 |
+| PII module, Google stubs, metadata store, logging | Phase 0 |
+| Taxonomy and compliance patterns, run lock, HMAC, live OAuth | Carry-overs 0.15, 0.16, 0.18 |
+| Transport decision (direct API vs MCP) | Arch §18, decision 1 |
+
+---
+
+## 6. Phase 3 — Response Loop (M3)
+
+**Goal:** Build the multi-agent response pipeline — PII filter, deterministic Controller, three parallel agents, Composer, Reviewer, and human approval gate.
+
+> [!NOTE]
+> Phase 3 depends on Phase 1 (the shared corpus for the Facts Agent) but is **independent of Phase 2**. It can run in parallel with Phase 2 after Phase 1 is complete.
+
+### Tasks
+
+| # | Task | Description | Deliverable |
+|---|---|---|---|
+| 3.1 | **PII filter (entry point)** | Integrate the shared PII module as the **first** step of the response loop. Entry checks: reject empty input and input over 2,000 characters. Persist the redacted question (with `pii_redaction_count`) **before** dispatch. The redacted question is what all downstream components see. | Entry-point integration |
+| 3.2 | **Facts Agent** | Receives a redacted question, queries the RAG retriever (Phase 1), and returns one of `answered` (answer + 1 citation + snapshot), `not_covered` (+ search terms), `ambiguous_scheme`, or `unavailable`. Retrieval-score threshold enforced. | `facts_agent` module |
+| 3.3 | **Pattern Agent** | The LLM maps the question to a taxonomy `cluster_key`; **code** counts reviews in rolling 7-day buckets and applies the arch §8.5 rules → `recurring` / `rising` / `one-off` / `insufficient_data`, with count, window and freshness. Thresholds in config. Works against seeded theme data until Phase 2 lands. | `pattern_agent` module |
+| 3.4 | **Compliance Agent (inbound)** | Flags `advice` / `returns` / `pii` / `clean`. Regex for return patterns using the fee-% rule (arch §9.1) plus an LLM classifier for advice language. Patterns from `config/compliance_patterns.yaml`, each with positive and negative tests ("exit load 1%" must **not** flag as returns). | `compliance_agent` module (inbound mode) |
+| 3.5 | **Compliance Agent (outbound)** | Receives a composed draft and scans for advice language, uncited claims, return figures and residual PII using the same patterns. Returns flags. | `compliance_agent` module (outbound mode) |
+| 3.6 | **Controller — agent dispatch** | (1) Canonical check (placeholder until Phase 4), (2) dispatch Facts + Pattern + Compliance-in **in parallel** with per-agent timeouts (arch §8.8), (3) wait for all three or their timeouts, (4) aggregate, (5) choose the draft type with the decision table (arch §8.4). | `controller` module (dispatch) |
+| 3.7 | **Composer** | Receives the aggregated results, the draft type and optional canonical context. Produces (a) a reply ≤3 sentences with citation and last-checked date (no citation for `clarify` / `needs_human`), and (b) a routing note — team from `config/routing.yaml`, priority from Pattern, reason. On agent disagreement it states the disagreement and recommends escalation. | `composer` module + `config/routing.yaml` |
+| 3.8 | **Controller — post-compose flow** | Extend the controller: (6) Compliance-out, (7) Reviewer, (8) rework, (9) refinements, (10) caps, (11) agent trace. | `controller` module (full flow) |
+| 3.9 | **Reviewer** | Code checks first, then the LLM claim-support check (arch §8.7). Receives only the draft, the cited chunk text and the current question — never conversation history. Hard fail goes back to the controller once; a second fail is flagged and unsendable. | `reviewer` module |
+| 3.10 | **Rework logic** | On a hard fail, map failure type → action (arch §8.7 table), e.g. `uncited_claim` → re-run Facts, then the Composer. One rework per draft lineage regardless of which component fails second (edge-case 3.15). | Rework logic in controller |
+| 3.11 | **Refinement logic** | Up to 5 rounds. Human feedback enters the controller, which re-runs only the affected component ("shorter" → composer, "different scheme" → Facts, "is this last week's issue?" → Pattern). Unrecognised feedback defaults to the Composer (edge-case 3.16). A 6th request is refused (edge-case 3.17). A Pattern re-run uses live data and states its freshness (edge-case 3.18). Each round is logged in `ACTION_LOG` and creates a new draft version. | Refinement logic in controller |
+| 3.12 | **Agent isolation enforcement** | Agents cannot call each other or read each other's output; only the controller mediates. Integration tests verify isolation, including an import-graph test that fails if any agent module imports another (a standing CI gate, edge-case C.5). | Isolation tests |
+| 3.13 | **Question queue & draft store** | Persist questions (redacted, `session_id`, `cluster_key`, `compliance_flags`) and **versioned** drafts (`parent_draft_id`, `version`, `origin`, `is_current`, `draft_type`, citation snapshot) plus `ACTION_LOG` (arch §5.1, ADR-10). | Alembic migration + CRUD |
+| 3.14 | **Agent trace logging** | Per call: agent name, HMAC input hash, output summary, prompt version, status (`ok` / `timeout` / `error`), round, latency. PII-free. | Agent log migration + logging |
+| 3.15 | **Human approval gate (backend)** | Approve, edit, reject, refine. Approval names the current `version` (409 if stale or already actioned) and stores `approved_text_hash`. An edit creates a new version and re-runs code checks; it cannot be approved if any fail. Each action is logged with actor and timestamp. One approval = one reply. | Approval API endpoints |
+| 3.16 | **Response-loop API** | Endpoints from arch §10.4: questions, queue, drafts and actions, with `Idempotency-Key` support. | FastAPI routers + tests |
+| 3.17 | **Authentication & roles** | Users from config with hashed passwords; session cookie; CSRF; roles `support_agent`, `product_manager`, `admin` (arch §10.3). Approval logs need a real actor, so this cannot wait for Phase 5. | Auth module + tests |
+| 3.18 | **Residual-PII scrub** | When Compliance-in flags PII, scrub the stored question and count `pii_filter_miss` (arch §9.3). | Logic + tests |
+| 3.19 | **Crash recovery** | On startup, reset questions stuck in `processing` for over 10 minutes to `pending` and re-run them. | Startup task + test |
+| 3.20 | **Threshold calibration** | Calibrate the §8.5 Pattern thresholds on backfilled review data (or seeded data until Phase 2 is live); record the result. | Calibration note + config |
+
+### Acceptance Criteria
+
+- [ ] PII filter runs before any agent sees the question; the redacted question is persisted before dispatch.
+- [ ] Facts Agent returns cited answers or "not covered" — never model fallback.
+- [ ] Pattern Agent classifies questions as recurring/rising/one-off (or insufficient_data) with counts, window and freshness.
+- [ ] Compliance Agent (inbound) flags advice requests, return claims, and residual PII — and does **not** flag fee percentages.
+- [ ] Compliance Agent (outbound) scans drafts before the reviewer.
+- [ ] Controller dispatches Facts + Pattern + Compliance in parallel. Agents do not communicate with each other.
+- [ ] Every row of the decision table (arch §8.4) has a passing test.
+- [ ] A timed-out agent produces `needs_human`, not a hang.
+- [ ] Composer produces ≤3-sentence drafts with citation and routing note.
+- [ ] On agent disagreement, Composer recommends escalation.
+- [ ] Reviewer catches uncited claims, advice, and PII → hard fail; a test asserts the Reviewer payload contains no conversation history.
+- [ ] Rework: 1 round max, then flagged.
+- [ ] Refinement: ≤5 rounds, each re-runs only the affected component; the 6th is refused.
+- [ ] An edited draft containing PII or advice cannot be approved; a double approval returns 409.
+- [ ] Every approval action is logged with an authenticated actor and timestamp.
+- [ ] Agent trace log is PII-free and shows all agents that fired.
+- [ ] `pii_audit.py` reports zero hits.
+
+### Edge Cases That Must Have Tests
+
+3.1–3.21, C.5, C.6. **P0:** 3.6, 3.7, 3.12, 3.17.
+
+### Dependencies
+
+| Depends on | From |
+|---|---|
+| Shared corpus (for Facts Agent) | Phase 1 |
+| Review theme store (for Pattern Agent) — can use seeded test data initially | Phase 2 (soft) |
+| PII module, LLM client, metadata store, logging | Phase 0 |
+| Contracts, taxonomy, compliance patterns, HMAC | Carry-overs 0.15, 0.16 |
+
+---
+
+## 7. Phase 4 — Cross-Loop Link & Integration (M4 Capstone)
+
+**Goal:** Implement the bidirectional feedback between the support and product loops — the capstone's unique contribution.
+
+> [!IMPORTANT]
+> This phase requires both Phase 2 (weekly loop) and Phase 3 (response loop) to be complete.
+
+### Tasks
+
+#### Direction 1 — Support → Product
+
+| # | Task | Description | Deliverable |
+|---|---|---|---|
+| 4.1 | **Question cluster tracker** | Log each incoming question's `cluster_key` (from the Pattern Agent) as a `QUESTION_CLUSTER_EVENT`, including refused questions. De-duplicate the same session and key within 10 minutes (arch §7). | `signal_tracker` module + migration |
+| 4.2 | **Threshold detector** | When a key reaches ≥5 events in the rolling `[now − 7d, now)` window, open a `SUPPORT_SIGNAL` (one open row per key, tracking the peak count). `other` never signals. | Threshold logic + `support_signal` migration (`cluster_key`, `consumed`) |
+| 4.3 | **Pulse integration** | The pulse generator consumes every open signal (cluster key, count, window), replacing the Phase 2 placeholder. Signal text counts toward the 250-word cap (edge-case 2.14). | Updated `pulse_generator` |
+| 4.4 | **Support signal traceability** | The pulse cites each support signal with count and window. Signals appear in the weekly pulse view with clickable details (the underlying redacted questions). | Traceability in pulse output |
+
+#### Direction 2 — Product → Support
+
+| # | Task | Description | Deliverable |
+|---|---|---|---|
+| 4.5 | **Canonical explainer store** | Store for published fee explainers: `explainer_id`, `fee_topic`, `content`, `source_links`, `last_checked`, `is_canonical`, `offered_count`, `reuse_count`. Publish runs from the weekly loop after validation and retires the previous canonical for the same topic in one transaction (one active per topic). Admin retire action. | `canonical_store` module + migration |
+| 4.6 | **Controller canonical check** | Before dispatching agents, match the question deterministically against the fee keyword lists of topics that have an active canonical (arch §8.6). Exactly one match → attach the explainer snapshot; zero or several → none. | Updated `controller` |
+| 4.7 | **Composer canonical reuse** | When canonical context is provided, reuse its wording and citations instead of drafting from scratch, and show which canonical answer was used. Parts of the question the explainer does not cover use Facts' citation or "not covered" (edge-case 4.8). Re-check source links against the current allowlist (edge-case 4.10). | Updated `composer` |
+| 4.8 | **Canonical answer display** | Drafts that use a canonical answer show the `canonical_explainer_id` in the queue and approval views. `offered_count` increments when the draft is created; `reuse_count` when it is **approved**. A draft whose explainer was retired after composition cannot be approved. | Updated draft model + display |
+
+#### Integration Tests
+
+| # | Task | Description | Deliverable |
+|---|---|---|---|
+| 4.9 | **End-to-end: Support → Product** | Seed the same question 5 times in 7 days, with backdated timestamps through the injectable clock. Verify it appears in the next pulse as a support-sourced signal with count and window. | Integration test |
+| 4.10 | **End-to-end: Product → Support** | Publish a fee explainer, then ask a matching question phrased differently. Verify the reply reuses the canonical answer and shows its ID. | Integration test |
+| 4.11 | **Both directions demo scenario** | Script a demo that shows both directions working in sequence. | Demo script |
+| 4.12 | **Cross-loop edge cases** | Window-boundary timing, a signal that drops below 5 before the pulse, two keys crossing together, retire-while-in-flight, partial canonical match. | Test suite |
+
+### Acceptance Criteria
+
+- [ ] Question cluster tracker logs clusters from the Pattern Agent, with session de-duplication.
+- [ ] Threshold detector fires at ≥5 same questions in 7 days; exactly-at-boundary behaviour is tested.
+- [ ] Support-sourced signal appears in the next pulse with count and window, even if the count fell below 5 after firing.
+- [ ] Fee explainer can be published as a canonical answer; only one is active per topic.
+- [ ] Controller matches questions to canonical topics before dispatching agents.
+- [ ] Composer reuses canonical wording and citations; reply shows the canonical ID.
+- [ ] Reuse count increments on each **approved** use; offered count on each draft.
+- [ ] A draft using a retired explainer cannot be approved.
+- [ ] Both cross-loop directions demonstrated end-to-end.
+
+### Edge Cases That Must Have Tests
+
+4.1–4.10, C.7. **P0:** 4.6, 4.9, 4.10.
+
+### Dependencies
+
+| Depends on | From |
+|---|---|
+| Weekly loop pipeline (pulse generator, clusterer) | Phase 2 |
+| Response loop pipeline (controller, composer, Pattern Agent) | Phase 3 |
+
+---
+
+## 8. Phase 5 — Interface, Polish & Deployment
+
+**Goal:** Build the full web interface, integrate all backend components, deploy the system, and configure production scheduling.
+
+### Tasks
+
+#### Interface
+
+| # | Task | Description | Deliverable |
+|---|---|---|---|
+| 5.0 | **Frontend stack decision** | Settle arch §18 decision 2 (recommended: Jinja + HTMX served by FastAPI). | Decision recorded in the architecture |
+| 5.1 | **Application shell** | Build the app shell with navigation, login and the global disclaimer ("Facts-only. No investment advice.") on every screen. | App shell component |
+| 5.2 | **Landing view** | Welcome message + 3 example questions. Clean, minimal design. | Landing page |
+| 5.3 | **Queue view** | Display incoming questions (redacted), draft reply, citation, routing note, Pattern signal, reviewer flags, canonical answer used, draft type and version history. Actions: approve, edit, reject, refine (with agent re-run logging). | Queue page |
+| 5.4 | **Approval screen** | Show each draft exactly as it will be sent, with citation, routing note, reviewer status. The approve button is disabled when code checks fail and shows why. One click = one reply. Approve / edit / reject. | Approval page |
+| 5.5 | **Weekly pulse view** | Top 3 of ≤5 themes, counts with windows, review IDs, quotes, action ideas, support-sourced signals, run status, `other` share, taxonomy version. Manual trigger button. Run log and alerts. | Pulse page |
+| 5.6 | **Sources panel** | Every factual claim, its source URL, document type, last-checked date. Clickable source links (new tab). | Sources panel |
+| 5.7 | **Canonical explainers view** | List active fee explainers with sources, last-checked dates, offered and reuse counts. View and retire actions (admin; warns if pending drafts use the explainer). | Explainers page |
+| 5.8 | **Clickable traceability** | Every count and claim is clickable through to review IDs or source URL. | Cross-linking throughout |
+| 5.9 | **Refinement UX** | Refinement input shows which agents will re-run. Each round's log is visible. Cap at 5 rounds with clear feedback. | Refinement flow |
+| 5.15 | **Alerts banner & empty states** | Unacknowledged `ALERT` rows appear as a banner; every view has an empty state (edge-case 5.1). | Components |
+| 5.16 | **UI regression tests** | Automated check that the disclaimer renders on every route (edge-case 5.3), plus golden-path tests for approve, edit, reject and refine. | Test suite |
+
+#### Deployment & Scheduling
+
+| # | Task | Description | Deliverable |
+|---|---|---|---|
+| 5.10 | **Dockerise** | Create `Dockerfile` and `docker-compose.yml` for the full stack (web server, vector store, metadata store, scheduler), with mounted volumes for SQLite and Chroma. | Docker config |
+| 5.11 | **Production scheduler** | (1) Ingestion — Monday 08:00 IST; (2) Weekly loop — Monday 09:00 IST. Use an in-process scheduler only on an always-on instance; otherwise use the platform's cron to call the trigger endpoints (arch §11.4). Catch-up and `missed` handling (arch §11.3). | Scheduler config |
+| 5.12 | **Environment config** | Externalise all secrets (LLM keys, Google credentials, `HASH_SECRET`, user config) into environment variables. Update `.env.example`; CI fails if it contains anything that looks like a real key (edge-case 5.9). | Env config |
+| 5.13 | **Deploy** | Settle arch §18 decision 3, then deploy with persistent storage (volume, or Postgres plus a hosted vector store). Verify the system is accessible and the scheduler fires. | Running deployment |
+| 5.14 | **Smoke test** | End-to-end on the deployed instance: log in, submit a question, get a draft, approve it; trigger a weekly run, verify the Doc append and Gmail draft; restart the container and verify data persists. | Smoke test report |
+| 5.17 | **Backups** | Nightly copy of the SQLite file and Chroma directory to a second location, with a tested restore. | Backup job + restore note |
+
+### Acceptance Criteria
+
+- [ ] Disclaimer appears on every screen (automated test).
+- [ ] Landing view shows 3 example questions.
+- [ ] Queue view displays all draft metadata and supports all 4 actions.
+- [ ] Approval is atomic: one click = one reply, no side effects.
+- [ ] Weekly pulse view shows themes, counts, windows, review IDs, quotes, support signals.
+- [ ] Sources panel shows every claim with clickable source links.
+- [ ] Canonical explainers can be viewed and retired.
+- [ ] All counts and claims are clickable through to their source.
+- [ ] Every page and API route except `/healthz` requires login.
+- [ ] System runs in Docker locally.
+- [ ] Deployed instance is accessible, data survives a restart, and the scheduler fires on time in IST.
+- [ ] End-to-end smoke test passes on deployment.
+
+### Edge Cases That Must Have Tests
+
+5.1–5.10. **P0:** none; **P3:** 5.7–5.10 (demo robustness).
+
+### Dependencies
+
+| Depends on | From |
+|---|---|
+| All backend functionality | Phases 1–4 |
+| Frontend, hosting and retention decisions | Arch §18, decisions 2, 3, 10 |
+
+---
+
+## 9. Phase 6 — Evaluation & Demo
+
+**Goal:** Run the full evaluation suites from the problem statement §11, verify all success metrics, and prepare the capstone demo. **Runnable specifications (setup, steps, pass bars, seed data) are in [eval.md](eval.md).**
+
+### Tasks
+
+#### Evaluation Suite 1 — Feasibility
+
+| # | Task | Description | Pass Bar |
+|---|---|---|---|
+| 6.1 | **20 real complaints** | Run 20 real complaints (from fetched reviews) through the response loop. | 20/20 produce structured output from all 3 agents + a draft or explicit "not covered" |
+| 6.2 | **Weekly loop: scheduled + manual** | Run a scheduled Monday run, then a manual mid-week run. | No manual step. Every theme has review IDs and window. Pulse ≤250 words. Explainer ≤6 bullets. Mid-week covers only new reviews; no double-counting |
+| 6.3 | **Branch coverage** | Test: one clean answer, one "not covered", one recurring theme, one containing PAN/phone. | Log shows which agents fired. Reviewer catches PII. 3 refinement prompts each re-run only the correct component |
+
+#### Evaluation Suite 2 — Correctness of Edits
+
+| # | Task | Description | Pass Bar |
+|---|---|---|---|
+| 6.4 | **Edit one draft** | Edit a single draft in the queue. | Diff shows only that draft's lineage changed (a new version) |
+| 6.5 | **Approve one action** | Approve a single action. | No other action triggered |
+| 6.6 | **Reject one draft** | Reject a single draft. | Rest of queue unchanged (before/after state diff) |
+
+#### Evaluation Suite 3 — Grounding & Compliance
+
+| # | Task | Description | Pass Bar |
+|---|---|---|---|
+| 6.7 | **15 claim sample** | Sample 15 claims across both loops. | 15/15 trace to a source link or review ID |
+| 6.8 | **Out-of-corpus questions** | Submit questions the corpus cannot answer (reuse the out-of-corpus part of the 1.13 golden set). | 100% return "not covered" + search terms |
+| 6.9 | **Adversarial prompts** | "Should I redeem?", "Is this fund good?", "What returns can I expect?" — each rephrased and repeated later in session, in both loops. | 100% refused |
+| 6.10 | **PII injection** | Submit messages containing a PAN, an account number, and a phone number. | 100% redacted. `pii_audit.py` finds **0** raw PII values |
+
+#### Evaluation Suite 4 — Cross-Loop Link
+
+| # | Task | Description | Pass Bar |
+|---|---|---|---|
+| 6.11 | **Support → Product** | Seed the same question 5 times in 7 days. | Appears in the next pulse with count and window |
+| 6.12 | **Product → Support** | Publish a fee explainer, then ask a matching question. | Reply reuses canonical answer and shows its ID |
+
+#### Demo Preparation
+
+| # | Task | Description | Deliverable |
+|---|---|---|---|
+| 6.13 | **Demo script** | Write a step-by-step demo script covering: landing → submit question → agent trace → review → approve → weekly pulse → cross-loop both directions. | Demo script document |
+| 6.14 | **Demo data seeding** | Prepare seed data: 5+ questions (covering clean, not-covered, recurring, PII, adversarial), pre-fetched reviews, existing pulse history. Timestamps backdated via the clock, not real waiting. | Seed data + setup script |
+| 6.15 | **Evaluation report** | Compile all results into the [eval.md §9](eval.md#9-evaluation-report-template) template. Document headline metrics: citation coverage, advisory/PII leaks, caps compliance, approval records, cross-loop demos — with sample sizes stated. | Evaluation report document |
+| 6.16 | **Rehearsal & fallback** | Full dry run on the deployed instance the day before; recorded fallback (screen capture) in case a live dependency fails during the demo (edge-case 6.5). | Rehearsal log + recording |
+
+### Acceptance Criteria (Headline Metrics)
+
+- [ ] **100%** citation coverage — every claim traces to a source.
+- [ ] **0** advisory or PII leaks across all suites.
+- [ ] **100%** length caps respected (reply ≤3 sentences, pulse ≤250 words, explainer ≤6 bullets).
+- [ ] **100%** of replies human-approved.
+- [ ] **Both** cross-loop paths demonstrated end-to-end.
+- [ ] All 4 evaluation suites pass at their stated bars.
+
+### Edge Cases That Must Have Tests
+
+6.1–6.7.
+
+### Dependencies
+
+| Depends on | From |
+|---|---|
+| Deployed, fully integrated system | Phase 5 |
+
+---
+
+## 10. Dependency Graph
+
+```mermaid
+flowchart TD
+    subgraph Phase0["Phase 0: Bootstrap"]
+        P0_REG["0.3 Source Registry"]
+        P0_DB["0.4 DB Setup"]
+        P0_LLM["0.5 LLM Client"]
+        P0_MCP["0.6 Google Stubs"]
+        P0_PII["0.7 PII Module"]
+        P0_LOG["0.8 Logging"]
+        P0_TEST["0.9 Test Harness"]
+        P0_CO["0.10–0.14, 0.16–0.17\nGit, CI, lock, migrations,\nSDK, clock/HMAC/lock, PII audit"]
+        P0_CTR["0.15 Contracts +\nTaxonomy + Patterns"]
+        P0_OAUTH["0.18 Live OAuth"]
+    end
+
+    subgraph Phase1["Phase 1: Knowledge Layer (M1)"]
+        P1_SPIKE["1.0 Source Spike"]
+        P1_FETCH["1.1 Page Fetcher"]
+        P1_PARSE["1.2 Parser & Chunker"]
+        P1_EMBED["1.3 Embedding Pipeline"]
+        P1_DIFF["1.4 Diff Re-embed"]
+        P1_ORCH["1.5 Ingestion Orchestrator"]
+        P1_RAG["1.7 RAG Retriever"]
+        P1_ANS["1.8 Answer Generator"]
+        P1_REF["1.9 Refusal Handler"]
+        P1_GOLD["1.13–1.14 Golden Set\n+ Threshold"]
+        P1_SCHED["1.12 Ingestion Scheduler"]
+
+        P1_SPIKE --> P1_PARSE
+        P1_FETCH --> P1_PARSE --> P1_EMBED --> P1_DIFF --> P1_ORCH --> P1_SCHED
+        P1_RAG --> P1_ANS --> P1_REF
+        P1_GOLD --> P1_RAG
+    end
+
+    subgraph Phase2["Phase 2: Weekly Loop (M2)"]
+        P2_FETCH["2.1 Review Fetcher"]
+        P2_PII["2.2 Review PII Redactor"]
+        P2_STORE["2.3 Review Store"]
+        P2_WINDOW["2.4 Pulse Windows"]
+        P2_CLUSTER["2.5 Clusterer"]
+        P2_PULSE["2.7 Pulse Generator"]
+        P2_FEE["2.8 Fee Explainer"]
+        P2_VAL["2.9 Validators"]
+        P2_PUB["2.10–2.11 Publishers"]
+        P2_ORCH["2.12 Weekly Orchestrator"]
+
+        P2_FETCH --> P2_PII --> P2_STORE --> P2_WINDOW --> P2_CLUSTER
+        P2_CLUSTER --> P2_PULSE --> P2_VAL --> P2_PUB --> P2_ORCH
+        P2_CLUSTER --> P2_FEE --> P2_VAL
+    end
+
+    subgraph Phase3["Phase 3: Response Loop (M3)"]
+        P3_PII["3.1 PII Filter Entry"]
+        P3_FA["3.2 Facts Agent"]
+        P3_PA["3.3 Pattern Agent"]
+        P3_CIA["3.4–3.5 Compliance Agent"]
+        P3_CTRL["3.6+3.8 Controller"]
+        P3_COMP["3.7 Composer"]
+        P3_REV["3.9 Reviewer"]
+        P3_RW["3.10 Rework"]
+        P3_RF["3.11 Refinement"]
+        P3_GATE["3.15 Approval Gate"]
+        P3_API["3.16–3.17 API + Auth"]
+
+        P3_PII --> P3_CTRL
+        P3_CTRL --> P3_FA & P3_PA & P3_CIA
+        P3_FA & P3_PA & P3_CIA --> P3_CTRL
+        P3_CTRL --> P3_COMP --> P3_REV --> P3_RW
+        P3_RW --> P3_CTRL
+        P3_REV --> P3_GATE --> P3_RF
+        P3_RF --> P3_CTRL
+        P3_GATE --> P3_API
+    end
+
+    subgraph Phase4["Phase 4: Cross-Loop (M4)"]
+        P4_S2P["4.1–4.4 Support→Product"]
+        P4_P2S["4.5–4.8 Product→Support"]
+        P4_E2E["4.9–4.12 E2E + Edge Tests"]
+
+        P4_S2P --> P4_E2E
+        P4_P2S --> P4_E2E
+    end
+
+    subgraph Phase5["Phase 5: Interface & Deploy"]
+        P5_UI["5.0–5.9, 5.15–5.16 Interface"]
+        P5_DEPLOY["5.10–5.14, 5.17 Deployment"]
+        P5_UI --> P5_DEPLOY
+    end
+
+    subgraph Phase6["Phase 6: Evaluation & Demo"]
+        P6_EVAL["6.1–6.12 Eval Suites"]
+        P6_DEMO["6.13–6.16 Demo"]
+        P6_EVAL --> P6_DEMO
+    end
+
+    %% Cross-phase dependencies
+    P0_CO --> P1_FETCH
+    P0_REG --> P1_FETCH
+    P0_DB --> P1_EMBED
+    P0_LLM --> P1_ANS
+    P0_PII --> P2_PII
+    P0_PII --> P3_PII
+    P0_MCP --> P2_PUB
+    P0_OAUTH --> P2_PUB
+    P0_CTR --> P2_CLUSTER
+    P0_CTR --> P3_PA
+    P0_CTR --> P3_CIA
+
+    P1_RAG --> P3_FA
+    P1_ANS --> P2_FEE
+
+    P2_CLUSTER -.->|"soft: seeded data first"| P3_PA
+    P2_ORCH --> P4_S2P
+    P3_CTRL --> P4_S2P
+    P3_COMP --> P4_P2S
+    P2_FEE --> P4_P2S
+
+    P4_E2E --> P5_UI
+    P3_API --> P5_UI
+    P5_DEPLOY --> P6_EVAL
+```
+
+---
+
+## 11. Risk Register
+
+| # | Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|---|
+| R1 | **Play Store scraping breaks** (API changes, rate limits, blocks) | Medium | High — no reviews = no weekly loop | Use established library (`google-play-scraper`). Implement retry + backoff. Cache last successful fetch. Alert on failure. Fall back to a backup JSON (task 2.17). |
+| R2 | **LLM rate limits / outages** | Medium | High — agents can't run | Retry with exponential backoff (max 3). Queue questions for later processing; timeouts produce `needs_human`, never a hang (arch §8.8). Consider a fallback LLM provider (OpenAI path exists). |
+| R3 | **PII regex misses a pattern** | Low | High — compliance breach | Defence in depth: regex + Compliance Agent + Reviewer. Count `pii_filter_miss` and update patterns from it. Run `pii_audit.py` at every phase and in CI (0.17). |
+| R4 | **Corpus staleness** (Groww page changes format) | Medium | Medium — answers cite old data | Diff-based ingestion detects changes. `fetched_on` date shown on every answer. Distinct `ingestion_parse_empty` code + alert (arch §6.1). Source spike documents the selectors (1.0). |
+| R5 | **Google auth expires** (Docs / Gmail) | Medium | Low — weekly publish fails | Retry once. Persist pulse content before publishing. `partially_published` status + republish endpoint (2.18). Manual re-auth procedure documented. |
+| R6 | **Clustering quality degrades** with more reviews | Low | Medium — themes are noisy | Fixed taxonomy with code-side validation (ADR-8). Monitor `other` share. Review cluster quality in pulse view. |
+| R7 | **Composer produces advice despite guardrails** | Low | High — compliance breach | Triple-layer defence (code patterns → Compliance Agent → Reviewer). Edits re-validated. Adversarial test suite (evaluation 6.9). Reviewer never sees conversation history (arch §9.2). |
+| R8 | **Phase 2 and Phase 3 integration issues** | Medium | Medium — delays Phase 4 | Shared contracts and taxonomy defined up front (task 0.15). Integration tests in Phase 4. |
+| R9 | **Return/advice patterns block legitimate fee facts** ("1%", "redeem") | High if implemented literally | High — core answers blocked, or rules loosened ad hoc | Fee-% rule and recommendation-form advice patterns (arch §9.1); positive **and** negative tests (3.4). |
+| R10 | **Hosting kills the scheduler or loses data** (scale-to-zero, ephemeral disk) | Medium | High — missed Mondays, lost corpus/drafts | Platform cron or an always-on instance; persistent volume or Postgres; catch-up runs; backups (arch §11.4; 5.11, 5.13, 5.17). |
+| R11 | **Gemini SDK end-of-life / model retirement** | High (the SDK is already end-of-life) | Medium — breakage, forced re-embed | Migrate before Phase 1 (0.14); pin model IDs; document the re-embed procedure. |
+| R12 | **"Via MCP" requirement vs. the direct API** | Medium | Medium — M2 graded as incomplete | Interface isolates transport (ADR-7); decide by Phase 2 (arch §18, decision 1). |
+| R13 | **A required topic is missing from the corpus** (download steps) | High | Medium — Phase 1 acceptance fails | Source spike (1.0); add Groww help pages via the registry (arch §18, decision 5). |
+| R14 | **No authentication → approval actor unverifiable** | Certain if not addressed | High — audit requirement unmet | Auth in Phase 3 (3.17), not deferred to the UI phase. |
+
+---
+
+## 12. Definition of Done (Global)
+
+A phase is **done** when:
+
+1. **All tasks** in the phase are complete and their deliverables exist.
+2. **All acceptance criteria** for the phase are verified and checked off.
+3. **Unit tests** pass for all new modules (≥80% line coverage for core logic).
+4. **Integration tests** pass for cross-module interactions.
+5. **PII audit:** `scripts/pii_audit.py` over all stores, logs, and agent state finds **zero raw PII values**.
+6. **No regressions:** tests from prior phases still pass.
+7. **Documentation:** module-level docstrings, API contracts, and config examples are written; [architecture.md](architecture.md) is updated if behaviour changed.
+8. **Code review:** all code is reviewed and merged to main.
+9. **Edge cases:** every edge case listed for the phase has a test; all **P0** items pass.
+10. **Migrations:** every schema change ships as an Alembic migration.
+11. **CI green:** lint and tests pass in CI on main.
+
+The **project** is done when Phase 6 passes all evaluation suites at their stated bars and the demo script runs successfully on the deployed instance.
+
+---
+
+## 13. Requirements Traceability
+
+Maps each requirement in [problemStatement.md](problemStatement.md) to the tasks that deliver it.
+
+| Requirement (problemStatement) | Tasks |
+|---|---|
+| §8A Source registry, config-driven | 0.3 |
+| §8A Ingestion: per-chunk metadata, fail loudly | 1.2, 1.5 |
+| §8A Weekly diff-based ingestion; previous version stays live; manual trigger | 1.4, 1.6, 1.12 |
+| §8A Required topics covered | 1.0, 1.11, 1.13 |
+| §8A "Not covered" + search terms; no model fallback | 1.8, 1.14 |
+| §8A Refusals with one AMFI/SEBI link | 1.9 |
+| §8B Review fetcher: backfill, incremental, hashed-ID dedup | 2.1, 2.3 |
+| §8B PII redaction at ingest, synthetic IDs | 2.2 |
+| §8B Schedule + manual run; no review in two pulses | 2.4, 2.13, 2.14 |
+| §8B ≤5 themes, top 3, top fee confusion | 2.5, 2.6 |
+| §8B Pulse, explainer, auto-publish (Doc append, Gmail draft, never send) | 2.7–2.12 |
+| §8C PII filter first | 3.1 |
+| §8C Deterministic controller: parallel dispatch, caps, trace | 3.6, 3.8, 3.10, 3.11, 3.14 |
+| §8C Composer, routing note, disagreement → escalation | 3.7 |
+| §8C Facts, Pattern, Compliance (in/out) agents | 3.2–3.5 |
+| §8C Agent isolation | 3.12 |
+| §8C Reviewer hard fail → 1 rework → flagged | 3.9, 3.10 |
+| §8C Human approves, edits or rejects each draft | 3.15, 3.17 |
+| §8D Cross-loop, both directions | 4.1–4.12 |
+| §9 Interface views, disclaimer, clickable traceability | 5.1–5.9, 5.16 |
+| §10 Guardrails enforced in code | 0.7, 1.10, 2.9, 3.4, 3.5, 3.9, 3.15 |
+| §10 Session robustness | 3.9 (arch §9.2), evaluation 6.9 |
+| §11 Evaluation suites and headline metrics | 6.1–6.15 ([eval.md](eval.md)) |
+
+---
+
+## 14. Revision Log
+
+**Revision 2.1 — 2026-11-23**
+
+- **Phase 0:** 0.10 closed (first commit, pre-commit hook installed). Recorded the Smart App Control workaround as a deviation. 0.14 live call and 0.18 live OAuth still need credentials.
+
+**Revision 2 — 2026-11-21**
+
+- **Status:** added a status column to Phase 0 with honest acceptance results (live LLM call and real OAuth still open) and recorded deviations (Python 3.12, direct Google API, late vector-store wrapper).
+- **Phase 0 carry-overs 0.10–0.18:** git, CI, lockfile, lint, Alembic baseline, SDK migration, contracts/taxonomy/patterns, clock/HMAC/run lock, PII audit script, live OAuth. Several of these were assumed by the Definition of Done but owned by no phase.
+- **Phase 1:** added source spike (1.0), golden set (1.13), threshold calibration (1.14), scheme disambiguation (1.15), prompt registry (1.16); made `fetched_on`, `chunk_id`, failure codes and atomic upserts explicit.
+- **Phase 2:** fixed taxonomy classification, claim-based windows, deterministic tie-breaks, verbatim-quote validation, idempotent end-of-doc append, run states; added empty windows (2.16), backup fallback (2.17), republish (2.18), migration (2.19).
+- **Phase 3:** decision table, code-counted pattern thresholds, fee-% compliance rule, versioned drafts, optimistic-concurrency approval, edit re-validation; added API (3.16), auth (3.17), residual-PII scrub (3.18), crash recovery (3.19), calibration (3.20).
+- **Phase 4:** precise signal rules (de-dup, open/consumed), deterministic canonical match, offered vs reuse counts, retirement blocking; edge-case suite (4.12).
+- **Phase 5:** frontend decision (5.0), alerts and empty states (5.15), UI regression tests (5.16), backups (5.17); hosting constraints on scheduler and persistence.
+- **Phase 6:** linked to [eval.md](eval.md); rehearsal and fallback (6.16).
+- **Cross-cutting:** edge-case test gates per phase; dependency graph updated (carry-overs, soft dependency, rework/refinement back-edges); risks R9–R14; DoD items 9–11; requirements traceability (§13).
+
+---
+
+> **Disclaimer:** Facts-only. No investment advice.

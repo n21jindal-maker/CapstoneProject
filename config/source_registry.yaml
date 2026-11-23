@@ -1,0 +1,81 @@
+# ============================================================
+# Source Registry — Groww Support & Product Intelligence Loop
+# ============================================================
+# Adding a new scheme or source: add an entry here — no code change required.
+# Adding a new citation domain:  add to `allowed_citation_domains` below.
+# ============================================================
+
+sources:
+  - scheme_id: "hdfc-large-cap"
+    scheme_name: "HDFC Large Cap Fund - Direct Plan Growth"
+    source_url: "https://groww.in/mutual-funds/hdfc-large-cap-fund-direct-growth"
+    document_type: "scheme_page"
+    domain: "groww.in"
+    active: true
+    topics:
+      - expense_ratio
+      - benchmark
+      - fund_manager
+      - riskometer
+
+  - scheme_id: "hdfc-mid-cap"
+    scheme_name: "HDFC Mid Cap Opportunities Fund - Direct Plan Growth"
+    source_url: "https://groww.in/mutual-funds/hdfc-mid-cap-fund-direct-growth"
+    document_type: "scheme_page"
+    domain: "groww.in"
+    active: true
+    topics:
+      - exit_load
+      - riskometer
+      - expense_ratio
+
+  - scheme_id: "hdfc-small-cap"
+    scheme_name: "HDFC Small Cap Fund - Direct Plan Growth"
+    source_url: "https://groww.in/mutual-funds/hdfc-small-cap-fund-direct-growth"
+    document_type: "scheme_page"
+    domain: "groww.in"
+    active: true
+    topics:
+      - exit_load
+      - riskometer
+      - risk_classification
+
+  - scheme_id: "hdfc-elss"
+    scheme_name: "HDFC ELSS Tax Saver Fund - Direct Plan Growth"
+    source_url: "https://groww.in/mutual-funds/hdfc-elss-tax-saver-fund-direct-plan-growth"
+    document_type: "scheme_page"
+    domain: "groww.in"
+    active: true
+    topics:
+      - elss_lock_in
+      - section_80c
+      - minimum_sip
+      - minimum_lumpsum
+
+  - scheme_id: "hdfc-gold-etf-fof"
+    scheme_name: "HDFC Gold ETF Fund of Fund - Direct Plan Growth"
+    source_url: "https://groww.in/mutual-funds/hdfc-gold-etf-fund-of-fund-direct-plan-growth"
+    document_type: "scheme_page"
+    domain: "groww.in"
+    active: true
+    topics:
+      - underlying_etf
+      - expense_structure
+      - exit_load
+
+# ── Citation domains ──────────────────────────────────────────
+# Every citation URL in any reply or explainer MUST come from one of these domains.
+allowed_citation_domains:
+  - "groww.in"
+
+# ── Refusal link domains ──────────────────────────────────────
+# Used ONLY for investor-education links in refusals and out-of-scope responses.
+refusal_link_domains:
+  - "amfiindia.com"
+  - "sebi.gov.in"
+
+# Standard refusal links (used by the refusal handler)
+refusal_links:
+  amfi_investor_education: "https://www.amfiindia.com/investor-corner/knowledge-center"
+  sebi_investor_education: "https://investor.sebi.gov.in/"
+

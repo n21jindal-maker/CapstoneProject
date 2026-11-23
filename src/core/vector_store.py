@@ -1,0 +1,159 @@
+"""
+vector_store.py — ChromaDB wrapper for the shared corpus.
+
+Phase 0 deliverable: a running, queryable (empty) vector store. Phase 1 fills it
+via the ingestion pipeline and reads it via the RAG retriever.
+
+Chunk metadata mirrors architecture §5.1 CORPUS_CHUNK:
+    scheme_id, source_url, document_type, fetched_on (ISO date), content_hash
+
+Embeddings are always supplied by the caller (embedder module), never computed
+by Chroma, so no embedding model is downloaded implicitly.
+
+Usage
+-----
+    from src.core.vector_store import vector_store
+
+    vector_store.upsert([Chunk(...)], embeddings)
+    hits = vector_store.query(query_embedding, top_k=5)
+"""
+
+from __future__ import annotations
+
+import contextlib
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+import chromadb
+from chromadb.api.models.Collection import Collection
+
+from src.core.config import settings
+from src.core.logging import get_logger
+
+log = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class Chunk:
+    chunk_id: str
+    scheme_id: str
+    source_url: str
+    document_type: str
+    fetched_on: date
+    content_hash: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Hit:
+    chunk_id: str
+    text: str
+    score: float  # cosine similarity in [0, 1]; higher is more similar
+    metadata: dict[str, Any]
+
+
+class VectorStore:
+    def __init__(self, persist_dir: str | None = None, collection_name: str | None = None) -> None:
+        self._persist_dir = persist_dir
+        self._collection_name = collection_name or settings.chroma_collection_name
+        self._client: Any = None
+        self._collection: Collection | None = None
+
+    @classmethod
+    def in_memory(cls, collection_name: str = "test_corpus") -> VectorStore:
+        """Ephemeral store for tests — nothing is written to disk."""
+        store = cls(collection_name=collection_name)
+        store._client = chromadb.EphemeralClient()
+        # EphemeralClient instances share state in-process; start each store clean.
+        with contextlib.suppress(Exception):  # collection may not exist yet
+            store._client.delete_collection(collection_name)
+        return store
+
+    @property
+    def collection(self) -> Collection:
+        if self._collection is None:
+            if self._client is None:
+                self._client = chromadb.PersistentClient(
+                    path=self._persist_dir or settings.chroma_persist_dir
+                )
+            self._collection = self._client.get_or_create_collection(
+                name=self._collection_name,
+                embedding_function=None,
+                metadata={"hnsw:space": "cosine"},
+            )
+            log.info("vector_store_ready", collection=self._collection_name)
+        return self._collection
+
+    def count(self) -> int:
+        return self.collection.count()
+
+    def upsert(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
+        if len(chunks) != len(embeddings):
+            raise ValueError(
+                f"chunks ({len(chunks)}) and embeddings ({len(embeddings)}) length mismatch"
+            )
+        if not chunks:
+            return
+        self.collection.upsert(
+            ids=[c.chunk_id for c in chunks],
+            embeddings=embeddings,
+            documents=[c.text for c in chunks],
+            metadatas=[
+                {
+                    "scheme_id": c.scheme_id,
+                    "source_url": c.source_url,
+                    "document_type": c.document_type,
+                    "fetched_on": c.fetched_on.isoformat(),
+                    "content_hash": c.content_hash,
+                }
+                for c in chunks
+            ],
+        )
+
+    def get_hashes(self, scheme_id: str) -> dict[str, str]:
+        """Return {chunk_id: content_hash} for a scheme (for diff-based re-embedding)."""
+        res = self.collection.get(where={"scheme_id": scheme_id}, include=["metadatas"])
+        return {
+            cid: meta["content_hash"]
+            for cid, meta in zip(res["ids"], res["metadatas"] or [], strict=True)
+        }
+
+    def query(
+        self, embedding: list[float], top_k: int | None = None, scheme_id: str | None = None
+    ) -> list[Hit]:
+        """Nearest chunks to *embedding*, best first. Empty list if the store is empty."""
+        if self.count() == 0:
+            return []
+        res = self.collection.query(
+            query_embeddings=[embedding],
+            n_results=top_k or settings.rag_top_k,
+            where={"scheme_id": scheme_id} if scheme_id else None,
+            include=["documents", "metadatas", "distances"],
+        )
+        return [
+            Hit(chunk_id=cid, text=doc, score=1.0 - dist, metadata=dict(meta))
+            for cid, doc, meta, dist in zip(
+                res["ids"][0],
+                res["documents"][0],
+                res["metadatas"][0],
+                res["distances"][0],
+                strict=True,
+            )
+        ]
+
+    def delete_scheme(self, scheme_id: str) -> None:
+        self.collection.delete(where={"scheme_id": scheme_id})
+
+    def heartbeat(self) -> bool:
+        """True if the store is reachable and the collection is usable."""
+        try:
+            self.collection.count()
+            return True
+        except Exception as exc:  # noqa: BLE001
+            log.error("vector_store_unreachable", error=str(exc))
+            return False
+
+
+#: Module-level singleton (persistent, lazily connected)
+vector_store = VectorStore()

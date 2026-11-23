@@ -1,0 +1,113 @@
+"""
+config.py — Application settings loaded from environment variables / .env file.
+
+All settings are validated by Pydantic. Import `settings` from this module
+everywhere in the codebase:
+
+    from src.core.config import settings
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEV_HASH_SECRET = "dev-only-insecure-hash-secret"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # ── LLM ───────────────────────────────────────────────────────────────
+    gemini_api_key: str = Field(default="", description="Gemini API key")
+    openai_api_key: str = Field(default="", description="OpenAI API key (fallback)")
+    # Pinned 2026-11-21 from the Gemini API models/deprecations pages; confirm with a live call.
+    llm_model: str = Field(default="gemini-3.6-flash", description="Gemini chat model")
+    embedding_model: str = Field(default="gemini-embedding-2", description="Gemini embedding model")
+    # Changing the model or dimension requires re-embedding the whole corpus.
+    embedding_dimensions: int = Field(default=768)
+    openai_llm_model: str = Field(default="gpt-4o-mini", description="OpenAI fallback chat model")
+    openai_embedding_model: str = Field(default="text-embedding-3-small")
+
+    # ── Security ──────────────────────────────────────────────────────────
+    hash_secret: str = Field(
+        default=DEV_HASH_SECRET,
+        description="HMAC key for hashed_store_id and agent-log input hashes",
+    )
+
+    # ── Vector Store ──────────────────────────────────────────────────────
+    chroma_persist_dir: str = Field(default="./chroma_db")
+    chroma_collection_name: str = Field(default="groww_corpus")
+
+    # ── Metadata Store ────────────────────────────────────────────────────
+    database_url: str = Field(
+        default="sqlite+aiosqlite:///./data/groww_loop.db",
+        description="SQLAlchemy async database URL",
+    )
+
+    # ── Google Workspace ──────────────────────────────────────────────────
+    google_credentials_file: str = Field(default="./credentials.json")
+    google_token_file: str = Field(default="./token.json")
+    google_docs_document_id: str = Field(default="", description="Target Google Doc ID")
+    gmail_draft_to: str = Field(default="", description="Recipient for Gmail draft")
+    gmail_draft_subject: str = Field(default="Weekly Groww Support & Product Pulse")
+
+    # ── Scheduler ─────────────────────────────────────────────────────────
+    weekly_loop_timezone: str = Field(default="Asia/Kolkata")
+    weekly_loop_day: str = Field(default="monday")
+    weekly_loop_hour: int = Field(default=9)
+    weekly_loop_minute: int = Field(default=0)
+
+    # ── Application ───────────────────────────────────────────────────────
+    app_env: Literal["development", "production"] = Field(default="development")
+    app_host: str = Field(default="0.0.0.0")
+    app_port: int = Field(default=8000)
+    log_level: str = Field(default="INFO")
+
+    # ── Source Registry ───────────────────────────────────────────────────
+    source_registry_path: str = Field(default="./config/source_registry.yaml")
+
+    # ── RAG ───────────────────────────────────────────────────────────────
+    rag_top_k: int = Field(default=5, ge=1, le=20)
+    rag_score_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
+
+    # ── Play Store ────────────────────────────────────────────────────────
+    play_store_app_id: str = Field(default="com.nextbillion.groww")
+    play_store_locale: str = Field(default="en_IN")
+    review_backfill_weeks: int = Field(default=10, ge=1, le=52)
+
+    # ── Derived helpers ───────────────────────────────────────────────────
+    @property
+    def source_registry_path_obj(self) -> Path:
+        return Path(self.source_registry_path)
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env == "production"
+
+    @model_validator(mode="after")
+    def require_real_hash_secret_in_production(self) -> Settings:
+        if self.is_production and self.hash_secret == DEV_HASH_SECRET:
+            raise ValueError("HASH_SECRET must be set in production")
+        return self
+
+    @field_validator("log_level")
+    @classmethod
+    def validate_log_level(cls, v: str) -> str:
+        allowed = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+        upper = v.upper()
+        if upper not in allowed:
+            raise ValueError(f"log_level must be one of {allowed}, got {v!r}")
+        return upper
+
+
+# Singleton — import this everywhere
+settings = Settings()

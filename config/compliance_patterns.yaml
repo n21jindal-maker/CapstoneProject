@@ -1,0 +1,52 @@
+# Code-level compliance patterns (architecture §9.1).
+# Every pattern here has positive AND negative cases in tests/unit/test_compliance_patterns.py.
+# Matching is case-insensitive; entries are regular expressions matched on word boundaries.
+
+version: 1
+
+# A percentage is allowed only in a sentence that names one of these fee terms.
+# (The Reviewer's LLM check separately confirms the cited chunk supports it.)
+fee_terms:
+  - "exit load"
+  - "expense ratio"
+  - "total expense ratio"
+  - "ter"
+  - "stamp duty"
+
+# Always flagged as a return / performance figure or comparison.
+returns_patterns:
+  - "cagr"
+  - "returns"
+  - "return of"
+  - "gained"
+  - "grew by"
+  - "annuali[sz]ed"
+  - "better than"
+  - "outperform(s|ed|ing)?"
+  - "beat(s)? the benchmark"
+  - "nav (will|to|could|may) (rise|increase|go up|grow)"
+
+# Outbound: recommendation forms in a draft. Bare verbs such as "redeem", "buy" or
+# "sell" are NOT listed — they appear in factual descriptions ("if redeemed within 1 year").
+advice_language_patterns:
+  - "you should"
+  - "you must (invest|redeem|buy|sell|switch|hold)"
+  - "(we|i) (would )?recommend"
+  - "recommended (for|that)"
+  - "consider (redeeming|investing|buying|selling|switching|holding)"
+  - "good time to"
+  - "stay invested"
+  - "better to"
+  - "switch to"
+  - "is a (good|great|safe|better) (fund|investment|choice|option)"
+
+# Inbound: requests for advice in a user question.
+advice_request_patterns:
+  - "should i"
+  - "shall i"
+  - "is (this|it|the|hdfc [a-z ]+) fund (good|safe|worth)"
+  - "is it (good|safe|wise|worth)"
+  - "which (fund|scheme|one) (is|should|would)"
+  - "worth (investing|buying|it)"
+  - "do you recommend"
+  - "what do you (suggest|recommend)"
