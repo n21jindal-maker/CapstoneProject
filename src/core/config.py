@@ -75,6 +75,16 @@ class Settings(BaseSettings):
     # ── Source Registry ───────────────────────────────────────────────────
     source_registry_path: str = Field(default="./config/source_registry.yaml")
 
+    # ── Ingestion fetcher (arch §6.1 "Politeness") ────────────────────────
+    # The first token (before "/") is the robots.txt agent name.
+    fetch_user_agent: str = Field(
+        default="GrowwLoopBot/0.1 (+facts-only mutual fund FAQ; student capstone project)"
+    )
+    fetch_timeout_seconds: float = Field(default=20.0, gt=0)
+    fetch_min_interval_seconds: float = Field(default=1.0, ge=1.0, description="≤1 request/s")
+    fetch_max_attempts: int = Field(default=2, ge=1, le=5)
+    fetch_max_bytes: int = Field(default=10_000_000, gt=0)
+
     # ── RAG ───────────────────────────────────────────────────────────────
     rag_top_k: int = Field(default=5, ge=1, le=20)
     rag_score_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
