@@ -460,6 +460,11 @@ Run status: `succeeded`, `succeeded_with_failures` (at least one scheme kept its
 
 **Parsing strategy.** Groww scheme pages are rendered by a JavaScript framework; the facts may be present in server-rendered HTML, in an embedded JSON payload, or both. Phase 1 opens with a spike that determines which is reliable for each required topic, and the parser prefers structured data when present. Chunks are keyed by `section_key`, using the registry's `topics` values (e.g. `exit_load`, `expense_ratio`) plus generic sections (overview, fund manager, benchmark, riskometer, minimum investment). Topics such as statement and capital-gains download steps are unlikely to appear on scheme pages — see §18, decision 5. **Spike result (2026-11-24, [source-mapping.md](source-mapping.md)):** the facts come from the embedded `__NEXT_DATA__` JSON (`props.pageProps.mfServerSideData`), not HTML selectors; two JSON fields (`fund_manager`, `nfo_risk`) are stale and must not be read.
 
+**Embedding model (ADR-11).** Chunks and queries are embedded locally with `BAAI/bge-base-en-v1.5` (768 dimensions, L2-normalised).
+- **Queries only** get BGE's retrieval instruction, `"Represent this sentence for searching relevant passages: "`. Chunks are embedded as they are. Embedding a chunk with the instruction, or a query without it, degrades retrieval silently, so both paths go through one embedder module and are tested.
+- **Model guard.** When the Chroma collection is created, its metadata records the model id, revision and dimension. Ingestion and retrieval compare these with the configured model at start-up and **refuse to run on a mismatch** (`embedding_model_mismatch`), because vectors from different models are not comparable. Switching models is therefore a deliberate full re-embed into a fresh collection.
+- **No fallback.** If the model cannot load, ingestion fails loudly and the Facts Agent is `unavailable`. Silently using another model would mix vector spaces.
+
 **Atomic per-scheme update.** All changed chunks for a scheme are embedded first; only after every embedding succeeds are they upserted in one call and stale chunk IDs deleted. A mid-batch embedding failure leaves that scheme's previous chunks untouched (edge-case 1.9).
 
 **Politeness.** Fixed User-Agent identifying the project, at most 1 request per second, `robots.txt` honoured, logged-out public pages only.
@@ -820,7 +825,7 @@ Runs before dispatch, deterministically, with no LLM call:
 | Per-agent timeout (Facts, Pattern, Compliance) | 20 s |
 | Composer / Reviewer timeout | 30 s each |
 | End-to-end draft target | p95 ≤ 45 s |
-| LLM calls per question, no rework | ~6 (Facts, Pattern, Compliance-in, Composer, Compliance-out, Reviewer) + 1 embedding |
+| LLM calls per question, no rework | ~6 (Facts, Pattern, Compliance-in, Composer, Compliance-out, Reviewer), plus 1 query embedding computed locally (not an API call) |
 | LLM retry policy | 3 attempts, exponential backoff 2–30 s (as built in `src/core/llm.py`) |
 
 A timeout marks that agent `unavailable` for the round. The Controller does not retry a timed-out agent within the same round, and its overall budget prevents an indefinite wait (edge-cases 3.4, 3.5, 3.10).
@@ -1003,6 +1008,7 @@ flowchart LR
 - **Scale-to-zero platforms** (e.g. Cloud Run's default) stop in-process schedulers. Either keep one instance always on, or have the platform's cron (Cloud Scheduler, Railway cron) call the authenticated trigger endpoints. The endpoints are the same ones the UI uses, so behaviour is identical.
 - **Persistence:** the SQLite file and the Chroma directory need a persistent volume (e.g. a Railway volume or Render disk). Container filesystems on Cloud Run are ephemeral; there, move to Postgres plus a hosted vector store or pgvector.
 - **Single instance:** SQLite and in-process scheduling assume one app instance. Scaling horizontally requires Postgres; the locks already live in the database (`PIPELINE_RUN`), so they carry over.
+- **Local embedding model:** `bge-base-en-v1.5` runs on CPU inside the app process. Its model files are roughly 440 MB, and it needs comparable memory once loaded, so a 512 MB instance is likely too small; task 1.3 measures the real memory and load time. Fetch the pinned files at deploy time (or bake them into the image) onto persistent storage, never on a user's first request. Size the instance for the model plus the app, and expect a slower cold start while it loads.
 - **Alerts** are `ALERT` rows shown as a banner and in the run log. An external alerting channel is out of scope for the capstone.
 
 ---
@@ -1079,7 +1085,7 @@ refusal_links:              # the exact pages used in refusals (must be on refus
 | Add a new agent | Add agent module + Controller integration | Yes |
 | Change the theme taxonomy | Edit `theme_taxonomy.yaml` and bump `version` | No — but breaks week-on-week comparability; the pulse notes the version change |
 | Tune thresholds (retrieval score, pattern, signal) | Config | No |
-| Change the embedding model | Config + full re-embed of the corpus | No code, but a mandatory re-embed (vectors from different models are not comparable) |
+| Change the embedding model | Config + full re-embed of the corpus into a fresh collection | No code, but a mandatory re-embed (vectors from different models are not comparable; the model guard in §6.1 refuses a mismatched collection) |
 
 ---
 
@@ -1137,9 +1143,9 @@ refusal_links:              # the exact pages used in refusals (must be on refus
 | **Language & runtime** | Python 3.12 | — | 3.14 lacked wheels for chromadb/onnxruntime dependencies at setup time |
 | **Web framework** | FastAPI | Flask, Django | |
 | **Frontend** | **Undecided** | Server-rendered Jinja + HTMX, React/Next.js, Streamlit (prototype) | §18, decision 2 |
-| **Vector store** | ChromaDB, persistent, cosine space, caller-supplied embeddings (`src/core/vector_store.py`) | pgvector, Qdrant | No default embedding model is downloaded |
+| **Vector store** | ChromaDB, persistent, cosine space, caller-supplied embeddings (`src/core/vector_store.py`) | pgvector, Qdrant | Chroma never computes embeddings itself; the embedder supplies BGE vectors, and the collection records which model made them (§6.1) |
 | **Metadata store** | SQLite via SQLAlchemy 2 async + aiosqlite; schema managed by Alembic (`migrations/`, batch mode, named constraints) | PostgreSQL (production; §11.4) | |
-| **Embeddings** | Gemini `gemini-embedding-2` at 768 dimensions (query text carries a task prefix; the model ignores `task_type`); OpenAI `text-embedding-3-small` as fallback | Sentence Transformers | Pinned 2026-11-21 from Google's docs; the previous `text-embedding-004` was shut down 2026-01-14. The choice is sticky: changing model or dimension means re-embedding everything |
+| **Embeddings** | BGE **`BAAI/bge-base-en-v1.5`**, 768 dimensions, run locally in the app process with FastEmbed (ONNX Runtime, no PyTorch). Vectors are L2-normalised. Queries carry BGE's retrieval instruction; chunks do not (§6.1). The model revision is pinned and its files are cached on the persistent volume. There is **no fallback model** | `bge-small-en-v1.5` (384-d, about a third of the size, weaker: the lighter option if the host is too small); `bge-m3` (multilingual, 1024-d, much larger); Gemini `gemini-embedding-2` (previous choice); sentence-transformers runtime | **Changed 2026-11-24** (ADR-11, §18 decision 11). **Not yet in code:** `src/core/llm.py` still embeds through Gemini or OpenAI, and `EMBEDDING_MODEL` still names `gemini-embedding-2`, until task 1.3. Changing model or dimension means re-embedding everything; the model guard (§6.1) enforces it |
 | **LLM** | Gemini `gemini-3.6-flash` via the `google-genai` SDK; OpenAI fallback with its own model setting; mock provider for tests (never in production) | Claude, Llama | Previous `gemini-2.0-flash` was shut down 2026-06-01. Live check: `scripts/llm_smoke.py` |
 | **Scheduler** | APScheduler | Platform cron calling trigger endpoints (§11.4) | |
 | **Google Docs / Gmail** | Direct Google Workspace API (`google-api-python-client`) behind `GoogleWorkspaceClient`; OAuth token stored as JSON | Google Workspace MCP server | The problem statement says "via MCP" — ADR-7 and §18, decision 1 |
@@ -1343,6 +1349,20 @@ flowchart LR
 **Rationale:** A complete, tamper-evident trail with no mutable history.
 **Consequences:** More rows per question. Evaluation 6.4 ("only that draft changed") is judged per question lineage: no other question's drafts change.
 
+### ADR-11: Local BGE Embeddings
+
+**Context:** Embeddings came from whichever chat provider was configured: Gemini `gemini-embedding-2`, or OpenAI `text-embedding-3-small` when only an OpenAI key was set. Vectors from different models are not comparable, so a provider switch would have silently broken retrieval. Hosted embedding models are also retired on the vendor's schedule: `text-embedding-004` was shut down in January 2026 (R11).
+**Decision:** Embed chunks and queries with `BAAI/bge-base-en-v1.5` (768 dimensions), run locally with FastEmbed (ONNX Runtime). The embedder is separate from the chat-model client, pins the model revision, and has no fallback model.
+**Rationale:** One fixed vector space, whatever chat provider is configured. No API key, quota or per-call cost for embeddings. The same model in tests, CI and production. Questions are not sent to a third party to be embedded. MIT licence. At about 110M parameters it balances retrieval quality against CPU cost. Its 768 dimensions match the existing `EMBEDDING_DIMENSIONS`, so only the model name changes; the collection is still empty, so nothing needs re-embedding.
+**Consequences:**
+- The model is English-only, so Hinglish and Hindi questions may retrieve poorly and fall to "not covered". This fails safe, but it conflicts with §18 decision 7; `bge-m3` is the multilingual alternative.
+- BGE similarity scores are relative: unrelated text can still score above 0.5. The retrieval threshold must be calibrated for this model (task 1.14).
+- Queries need BGE's instruction prefix; chunks must not have it (§6.1).
+- Roughly 440 MB of model files and comparable memory in the app process, plus a load at start-up (§11.4).
+- If the host is too small, `bge-small-en-v1.5` (384-d, roughly 130 MB) is the lighter option, at some cost in accuracy and with a full re-embed.
+- No fallback: a model that fails to load stops ingestion and the Facts Agent.
+- Changing the model still means a full re-embed, which the model guard enforces.
+
 ---
 
 ## 18. Open Decisions
@@ -1354,13 +1374,14 @@ These need an owner's call. Each has a recommendation and the phase by which it 
 | 1 | **Docs/Gmail transport** | Direct API (built) · MCP adapter | Keep the interface; add an MCP adapter if M2 grading requires literal MCP use | Phase 2 |
 | 2 | **Frontend stack** | Jinja + HTMX on FastAPI · React/Next.js · Streamlit | Jinja + HTMX — one deployable, enough for the six views | Start of Phase 5 |
 | 3 | **Hosting & persistence** | Railway/Render with a persistent volume + platform cron · Cloud Run + Postgres + Cloud Scheduler | Railway or Render with a volume and platform cron (§11.4) | Phase 5 |
-| 4 | ~~**Gemini SDK & models**~~ | — | **Resolved 2026-11-21:** migrated to `google-genai`; `gemini-3.6-flash` + `gemini-embedding-2` (768). A live call is still needed to confirm | — |
+| 4 | ~~**Gemini SDK & models**~~ | — | **Resolved 2026-11-21:** migrated to `google-genai`; `gemini-3.6-flash` + `gemini-embedding-2` (768). A live call is still needed to confirm. *The embedding part is superseded by decision 11 (2026-11-24).* | — |
 | 5 | ~~**Statement / capital-gains download steps**~~ | — | **Resolved 2026-11-24 by spike 1.0** ([source-mapping.md §6](source-mapping.md#6-help-articles-arch-18-decision-5)): absent from all scheme pages. Statement steps come from two Groww help articles (`document_type: help_article`, added once the 1.2 parser supports them). MF capital-gains download steps stay "not covered": the only Groww article renders no server-side content | — |
 | 6 | **Fee explainer placement** | Same Doc append after the pulse · separate Doc | Same append; the 250-word cap applies to the pulse section only | Phase 2 |
 | 7 | **Non-English reviews and questions** | Translate · classify as-is · route to `other` | Classify as-is (the LLM handles Hinglish); take quotes only from English reviews | Phase 2 |
 | 8 | **Pattern and signal thresholds** | Defaults in §8.5 and §7 | Calibrate on backfilled review data | Phase 3 |
 | 9 | **Auth mechanism** | Config users with hashed passwords · Google sign-in | Config users for the capstone | Phase 3 (API) |
 | 10 | **Retention** | Defaults in §13.4 | Accept the defaults | Phase 5 |
+| 11 | ~~**Embedding model**~~ | — | **Resolved 2026-11-24:** local BGE `bge-base-en-v1.5`, 768-d (ADR-11). Still to confirm in tasks 1.3 and 1.13: the runtime footprint on the chosen host, the score scale for threshold calibration (1.14), and retrieval quality on Hinglish questions (see decision 7) | — |
 
 ---
 
@@ -1368,6 +1389,7 @@ These need an owner's call. Each has a recommendation and the phase by which it 
 
 **Revision 2.1 — 2026-11-24**
 
+- **Embeddings:** Gemini replaced by local BGE `bge-base-en-v1.5` (768-d). Changes: ADR-11; §15 tech stack; §6.1 embedding model, query instruction, model guard and no fallback; §8.8 call budget; §11.4 hosting; §12 extension points; §18 decision 11 (decision 4's embedding part superseded).
 - **Source spike (task 1.0):** §6.1 parsing-strategy result and §18 decision 5 resolved ([source-mapping.md](source-mapping.md)).
 - **Task 1.2:** deterministic `chunk_id` and the `CORPUS_CHUNK.section_key` column are built (§5.1, §5.3, known gaps).
 
