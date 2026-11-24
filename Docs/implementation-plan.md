@@ -66,7 +66,7 @@ flowchart LR
 | Milestone | Phase(s) | Capability | Status (2026-11-23) |
 |---|---|---|---|
 | — | **Phase 0** | Project scaffolding, tooling, dev environment | **Done; carry-overs 0.10–0.17 closed** — 188 tests passing; first commit on `main` (2026-11-23). Still open: live LLM call (0.14, needs an API key), live OAuth (0.18, needs `credentials.json`); see §3 |
-| M1 | **Phase 1** | Facts-only RAG FAQ over official HDFC MF sources | Not started |
+| M1 | **Phase 1** | Facts-only RAG FAQ over official HDFC MF sources | **In progress** — 1.0 source spike and 1.1 page fetcher done (2026-11-24); see §4 |
 | M2 | **Phase 2** | Review clustering, weekly pulse, fee explainer, Docs + Gmail via MCP | Not started |
 | M3 | **Phase 3** | Three parallel agents + orchestrator + reviewer | Not started |
 | M4 (capstone) | **Phase 4** | Cross-loop link (Support→Product + Product→Support) | Not started |
@@ -139,8 +139,8 @@ None (this is the foundation).
 
 | # | Task | Description | Deliverable |
 |---|---|---|---|
-| 1.0 | **Source-structure spike** | Fetch each of the 5 pages. Decide whether facts come from server-rendered HTML or an embedded JSON payload (arch §6.1 "Parsing strategy"). Map every required topic to a field or selector per scheme; list topics that are absent (statement/capital-gains download steps are expected to be — arch §18, decision 5). | `Docs/source-mapping.md` + decision on help pages |
-| 1.1 | **Page fetcher** | Build a fetcher that reads each URL from the source registry, downloads the page content, and handles HTTP errors. Fixed User-Agent, ≤1 request/second, `robots.txt` check, timeouts; classifies failures as `ingestion_fetch_failed`. | `fetcher` module |
+| 1.0 | **Source-structure spike** | Fetch each of the 5 pages. Decide whether facts come from server-rendered HTML or an embedded JSON payload (arch §6.1 "Parsing strategy"). Map every required topic to a field or selector per scheme; list topics that are absent (statement/capital-gains download steps are expected to be — arch §18, decision 5). | `Docs/source-mapping.md` + decision on help pages — **done 2026-11-24**: facts come from the embedded `__NEXT_DATA__` JSON (HTML class names are build-hashed); two JSON fields are stale and banned; statement steps from 2 Groww help articles; MF capital-gains download steps stay "not covered" |
+| 1.1 | **Page fetcher** | Build a fetcher that reads each URL from the source registry, downloads the page content, and handles HTTP errors. Fixed User-Agent, ≤1 request/second, `robots.txt` check, timeouts; classifies failures as `ingestion_fetch_failed`. | `fetcher` module — **done 2026-11-24**: `src/ingestion/fetcher.py` + RFC 9309 robots.txt parser `src/ingestion/robots.py`, 80 tests; live run fetched all 5 pages (HTTP 200, ~0.4–0.5 MB, each embeds `__NEXT_DATA__` JSON) |
 | 1.2 | **Page parser & chunker** | Parse the fetched page into clean text using the 1.0 mapping. Chunk by logical sections keyed by `section_key` (the registry `topics` plus generic sections). Each chunk stores: `scheme_id`, `section_key`, `chunk_index`, `source_url`, `document_type`, `fetched_on`, `content_hash`. Deterministic `chunk_id` (arch §5.3). Emit `ingestion_parse_empty` and `topic_missing` where they apply. | `parser` + `chunker` modules; migration adding `section_key` |
 | 1.3 | **Embedding pipeline** | Embed chunks using the model pinned in 0.14. Store embeddings + metadata in the vector store and the metadata mirror (512-char preview) in SQL. | `embedder` module |
 | 1.4 | **Diff-based re-embedding** | On subsequent runs, compare `content_hash` of each chunk against the stored version. Re-embed only changed or added chunks; delete chunk IDs that disappeared. Update `fetched_on` on **every** successful confirmation, including unchanged chunks (arch §6.1). | Diff logic in `embedder` |
