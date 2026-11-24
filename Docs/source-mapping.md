@@ -38,7 +38,7 @@ Paths are relative to `mfServerSideData`. "Page label" is the text the rendered 
 
 | `section_key` | JSON field(s) | Page label | Parser notes |
 |---|---|---|---|
-| `expense_ratio` | `expense_ratio` (string, %), as-of date `historic_fund_expense[0].as_on_date` | "Expense ratio 0.99%" | Total expense ratio; matches the page. `base_expense_ratio` is lower and **not** shown — don't use it. History entries are floats; top-level is a string. |
+| `expense_ratio` | `expense_ratio` (string, %), as-of date `historic_fund_expense[0].as_on_date` (changes daily: keep it in chunk metadata, not the text) | "Expense ratio 0.99%" | Total expense ratio; matches the page. `base_expense_ratio` is lower and **not** shown — don't use it. History entries are floats; top-level is a string. |
 | `exit_load` | `exit_load` (string) | "Exit load, stamp duty and tax → Exit load" | ELSS value is `"Nil"`. `historic_exit_loads` holds superseded loads (e.g. "1% within 18 months", 2015). Don't chunk them, or retrieval may return an old load. |
 | `minimum_sip` | `min_sip_investment` | "Min. for SIP ₹100" | Only when `sip_allowed` is true. |
 | `minimum_lumpsum` | `min_investment_amount` (first), `mini_additional_investment` (additional) | "Min. for 1st investment", "Min. for 2nd investment" | Only when `lumpsum_allowed` is true. |
@@ -53,7 +53,7 @@ Paths are relative to `mfServerSideData`. "Page label" is the text the rendered 
 | `tax` *(generic)* | `category_info.tax_impact`, `stamp_duty` | "Tax implication", "Stamp duty on investment" | Explains how gains are taxed; it does **not** give report download steps. |
 | `section_80c` | — | — | **Absent** from all pages, in both JSON and HTML. |
 
-**Never ingest** (out of scope or compliance risk): `return_stats` other than `.risk`, `sip_return`, `simple_return`, `stats`, `nav`, `aum`, `groww_rating`, `crisil_rating`, `peerComparison`, `holdings` (except the gold FoF's underlying ETF), `fund_news`, `fund_events`, `amc_info`, `analysis`. Returns and ratings must never reach a reply (arch §9.1). NAV and AUM change daily and would also defeat the content-hash diff (task 1.4).
+**Never ingest** (out of scope or compliance risk): `return_stats` other than `.risk`, `sip_return`, `simple_return`, `stats`, `nav`, `aum`, `groww_rating`, `crisil_rating`, `peerComparison`, `holdings` (except the gold FoF's underlying ETF), `fund_news`, `fund_events`, `amc_info`, `analysis`, and every `category_info` field except `tax_impact`. Returns and ratings must never reach a reply (arch §9.1). NAV and AUM change daily and would also defeat the content-hash diff (task 1.4).
 
 ---
 
@@ -106,6 +106,7 @@ For reference when building the golden set (task 1.13). Values change, so re-che
 | **Zero means "not offered"** | Gold FoF minimums are `0` with every investment flag `false`. | Check the `*_allowed` flags first. |
 | **UTC-encoded IST dates** | `date_from: "2023-06-21T18:30:00.000Z"` is 22 Jun 2023 IST. | Convert to IST before taking the date (Clock convention, arch §5.3, edge case C.1). |
 | **Superseded loads** | `historic_exit_loads` lists 2013–2015 loads (e.g. Small Cap 2% / 1% / 0.5% over 36 months). | Use `exit_load` only. |
+| **Wrong `category_info` labels** | `category_info` says Large, Mid and Small Cap and ELSS are all "Contra" funds ("Invests in stocks as per Contrarian investment strategy"). None of them is a contra fund. | Read only `category_info.tax_impact`, which matches the page. |
 | **Renamed scheme** | Registry: "HDFC Mid Cap Opportunities Fund - Direct Plan Growth". Page: "HDFC Mid Cap Fund Direct Growth". | Use the page's `scheme_name` in chunks. Keep the old name as an alias for scheme matching (task 1.7). |
 | **`*` and `$` in robots.txt** | Groww's robots.txt has `Disallow: /pages/*` and `Allow: /mutual-funds/compare$`. | Already handled by the RFC 9309 parser. Scheme pages and `/help/` are allowed. |
 

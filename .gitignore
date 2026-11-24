@@ -20,6 +20,8 @@ env/
 data/corpus/
 data/reviews/*.json
 data/reviews/*.jsonl
+# Raw Groww pages from the source spike (task 1.0); third-party content
+data/spike/
 logs/
 
 # Vector store

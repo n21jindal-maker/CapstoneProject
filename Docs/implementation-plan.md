@@ -141,7 +141,7 @@ None (this is the foundation).
 |---|---|---|---|
 | 1.0 | **Source-structure spike** | Fetch each of the 5 pages. Decide whether facts come from server-rendered HTML or an embedded JSON payload (arch §6.1 "Parsing strategy"). Map every required topic to a field or selector per scheme; list topics that are absent (statement/capital-gains download steps are expected to be — arch §18, decision 5). | `Docs/source-mapping.md` + decision on help pages — **done 2026-11-24**: facts come from the embedded `__NEXT_DATA__` JSON (HTML class names are build-hashed); two JSON fields are stale and banned; statement steps from 2 Groww help articles; MF capital-gains download steps stay "not covered" |
 | 1.1 | **Page fetcher** | Build a fetcher that reads each URL from the source registry, downloads the page content, and handles HTTP errors. Fixed User-Agent, ≤1 request/second, `robots.txt` check, timeouts; classifies failures as `ingestion_fetch_failed`. | `fetcher` module — **done 2026-11-24**: `src/ingestion/fetcher.py` + RFC 9309 robots.txt parser `src/ingestion/robots.py`, 80 tests; live run fetched all 5 pages (HTTP 200, ~0.4–0.5 MB, each embeds `__NEXT_DATA__` JSON) |
-| 1.2 | **Page parser & chunker** | Parse the fetched page into clean text using the 1.0 mapping. Chunk by logical sections keyed by `section_key` (the registry `topics` plus generic sections). Each chunk stores: `scheme_id`, `section_key`, `chunk_index`, `source_url`, `document_type`, `fetched_on`, `content_hash`. Deterministic `chunk_id` (arch §5.3). Emit `ingestion_parse_empty` and `topic_missing` where they apply. | `parser` + `chunker` modules; migration adding `section_key` |
+| 1.2 | **Page parser & chunker** | Parse the fetched page's embedded JSON using the 1.0 mapping. One chunk per source per `section_key`, following the [chunking strategy](#chunking-strategy-task-12) below (47 chunks for the current registry). Each chunk stores: `scheme_id`, `section_key`, `chunk_index`, `source_url`, `document_type`, `fetched_on`, `content_hash`. Deterministic `chunk_id` (arch §5.3). Emit `ingestion_parse_empty` and `topic_missing` where they apply. | `parser` + `chunker` modules (scheme page + help article); migration adding `section_key`, `as_of`, `source_fields`; section vocabulary enforced in `validate_registry.py` |
 | 1.3 | **Embedding pipeline** | Embed chunks using the model pinned in 0.14. Store embeddings + metadata in the vector store and the metadata mirror (512-char preview) in SQL. | `embedder` module |
 | 1.4 | **Diff-based re-embedding** | On subsequent runs, compare `content_hash` of each chunk against the stored version. Re-embed only changed or added chunks; delete chunk IDs that disappeared. Update `fetched_on` on **every** successful confirmation, including unchanged chunks (arch §6.1). | Diff logic in `embedder` |
 | 1.5 | **Ingestion orchestrator** | Wire fetcher → parser → chunker → embedder. Read from the source registry. Take the ingestion run lock (0.16). Apply the failure-mode table (arch §6.1): fail loudly on the first run if any scheme yields zero data. Embed a scheme's chunks fully before upserting (atomic per scheme). Log sources fetched, changed and failed into `PIPELINE_RUN.summary`. | `ingestion_pipeline` module |
@@ -157,10 +157,88 @@ None (this is the foundation).
 | 1.15 | **Scheme disambiguation** | When a topic differs by scheme and the question names none, Facts returns `ambiguous_scheme` and the reply asks which scheme (arch §8.4 rule 5). Topics that only one scheme has (e.g. ELSS lock-in) resolve automatically. | Logic + tests |
 | 1.16 | **Prompt registry** | Versioned prompt files in `prompts/` with few-shot refusal examples; the prompt version is recorded on every LLM call (arch §12.1a). Started here because the answer generator is the first prompt. | `prompts/` + loader |
 
+### Chunking Strategy (task 1.2)
+
+Derived from the five scheme pages and two help articles in `data/spike/` (fetched 2026-11-24) and the field mapping in [source-mapping.md](source-mapping.md). A prototype over that data produced the numbers below.
+
+**Unit: one chunk per source per `section_key`.** Every topic's facts are short: 60–290 characters on scheme pages, 380–570 on help articles. So chunks are **not** split by size, and fixed-size or sliding-window chunking is ruled out. It would mix topics (exit load with tax, for example) and break the one-chunk, one-citation design. `chunk_index` is 0 for every chunk today. A chunk over 1,500 characters (none at present) is split at step or paragraph boundaries into indexes 1, 2, …, and logged as `chunk_split` so the source change is visible.
+
+**Section vocabulary.** A fixed list. Registry `topics` must use these keys, and `validate_registry.py` enforces it.
+
+| `section_key` | Built from (source-mapping §3) | Present on |
+|---|---|---|
+| `overview` | `scheme_name`, `fund_house`, `category`, `sub_category`, `plan_type`, `scheme_type`, `description` | All 5 |
+| `expense_ratio` | `expense_ratio` | All 5 |
+| `exit_load` | `exit_load` | All 5 |
+| `minimum_sip` | `min_sip_investment`, only if `sip_allowed` | 4 (not Gold FoF) |
+| `minimum_lumpsum` | `min_investment_amount`, `mini_additional_investment`, only if `lumpsum_allowed` | 4 (not Gold FoF) |
+| `elss_lock_in` | `lock_in` | ELSS |
+| `riskometer` | `return_stats[0].risk`, `category`, `sub_category` | All 5 |
+| `benchmark` | `benchmark_name`, `benchmark` | All 5 |
+| `fund_manager` | `fund_manager_details[]` names and start dates (IST) | All 5 |
+| `underlying_etf` | `holdings[]` entry with `nature_name == "MF"`, `description` | Gold FoF |
+| `tax` | `category_info.tax_impact`, `stamp_duty` | All 5 |
+| `statement_download` | help article `questionTitle` and `answerHtml` | 2 help articles |
+
+Registry follow-ups:
+- `risk_classification` (Small Cap) becomes `riskometer`.
+- `expense_structure` (Gold FoF) becomes `expense_ratio` + `underlying_etf`.
+- `section_80c` (ELSS) stays listed, so its absence is logged as `topic_missing` on every run.
+- Each scheme lists every section it actually has. Today, for example, Large Cap lists 4 of its 9.
+
+**Expected count for the current registry: 47 chunks.** That is 9 each for Large, Mid and Small Cap, 10 for ELSS, 8 for the Gold FoF, and 1 for each of the 2 help articles. A different count from an unchanged page is a parser regression.
+
+**Chunk text.** Each chunk stands on its own:
+
+```
+{page scheme_name} — {Label}: {value}[. {Label}: {value}]
+HDFC Large Cap Fund Direct Growth — Exit load: Exit load of 1% if redeemed within 1 year
+HDFC ELSS Tax Saver Fund Direct Plan Growth — Fund managers: Amar Kalkundrikar (since 08 Dec 2025); Dhruv Muchhal (since 22 Jun 2023).
+```
+
+- **Scheme name first.** The embedding then carries the scheme, and the Facts Agent can cite a single chunk without context from another.
+- **Labels, never claims.** The template adds only labels and punctuation; every fact comes from a source field. The spike prototype broke this: it added "Units cannot be redeemed before the lock-in ends" to the lock-in chunk. That is true in general but not on the page, so the Reviewer would flag it as an `uncited_claim`. A test checks that the text minus the template labels consists only of source-field values.
+- **Values as the page shows them.** `%` on ratios, `₹` on amounts, dates as `DD Mon YYYY` in IST.
+- **Benchmark in both forms**, so "NIFTY 100 TRI" and "NIFTY 100 Total Return Index" both retrieve it.
+- **Help articles:** the question title, then the steps numbered in list order (`1. … 2. …`). Sentences that point at app UI ("click on the 'CAMS' button below") are dropped.
+
+**Hashing and volatile values.** `content_hash` is the SHA-256 of the chunk text after whitespace normalisation (arch §5.3).
+- Chunks hold only mapped fields, so NAV, AUM, returns and holding weights, which change daily, never trigger a re-embed.
+- The expense ratio's as-of date (`historic_fund_expense[0].as_on_date`) changes **every day**, so it is stored as chunk metadata (`as_of`), not in the text. Like `fetched_on`, it is updated without re-embedding.
+- The ratio itself moves by about 0.01 from day to day, so expect `expense_ratio` chunks to re-embed most weeks. Other sections should stay stable for weeks.
+
+**PII scan at chunk time.** The chunker runs the PII redactor over every chunk before embedding. The CAS article contains a sender address (`donotreply@camsonline.com`) that the email pattern flags. It is redacted and logged as `chunk_pii_redacted` (count only), so `pii_audit.py` stays at zero (DoD 5). Fund manager names are public figures, not user PII, and the patterns don't match them.
+
+**Metadata per chunk.**
+- The arch §5.1 fields: `scheme_id`, `section_key`, `chunk_index`, `source_url`, `document_type`, `fetched_on`, `content_hash`.
+- Also `as_of` where the source has one, and `source_fields` (the JSON paths used, for traceability and the page cross-check test).
+- Help articles use their source id as `scheme_id`. The retriever (1.7) treats `document_type: help_article` as scheme-independent.
+
+**Never chunked** (source-mapping §3, §5):
+- Returns, NAV, AUM, ratings, peer comparisons and news/events.
+- Holdings, except the Gold FoF's underlying ETF.
+- AMC info, manager bios, historic exit loads, and Groww's generated prose.
+- The HTML glossary ("Understand terms"), which isn't in the JSON.
+- `category_info` except `tax_impact`: it labels all four equity funds as "Contra" funds, which is wrong.
+- The stale `fund_manager` and `nfo_risk` fields.
+
+**`topic_missing` rules.** A registry topic that yields no chunk logs `topic_missing`. A field counts as missing if it is empty, null, `"--"`, or `0` while its `*_allowed` flag is false. Expected misses today: the Gold FoF's `minimum_sip` and `minimum_lumpsum`, and the ELSS `section_80c`.
+
+**Tests for 1.2** (trimmed JSON fixtures built from `data/spike/`, keeping only the mapped fields):
+- The exact set of sections per scheme, 47 chunks in total.
+- Golden chunk text for one scheme, plus the no-added-claims check.
+- Stale fields are ignored (the Large Cap manager is not "Prashant Jain"; the riskometer is not `nfo_risk`).
+- The Gold FoF minimums are missing, not ₹0.
+- IST date conversion of `date_from`.
+- The CAS email is redacted.
+- A page without `__NEXT_DATA__` produces `ingestion_parse_empty`.
+- `chunk_id` and `content_hash` are identical across two parses, and a change to `as_of` alone leaves `content_hash` unchanged.
+
 ### Acceptance Criteria
 
 - [ ] All 5 scheme pages are fetched, parsed, chunked, and embedded successfully.
-- [ ] Every required topic has a chunk for each relevant scheme, **or** is recorded as `topic_missing` with the decision taken in 1.0.
+- [ ] Every required topic has a chunk for each relevant scheme, **or** is recorded as `topic_missing` with the decision taken in 1.0. The current registry yields exactly 47 chunks (see the chunking strategy).
+- [ ] No chunk contains a claim absent from its source fields, a stale field (`fund_manager`, `nfo_risk`), or raw PII.
 - [ ] Ingestion fails loudly if any scheme yields zero data on first run; fetch failure and parse-empty produce distinct log codes.
 - [ ] Fetch failure preserves previous version with old `fetched_on`.
 - [ ] An unchanged page causes **zero** embedding calls and still updates `fetched_on`.
@@ -707,6 +785,10 @@ Maps each requirement in [problemStatement.md](problemStatement.md) to the tasks
 ---
 
 ## 14. Revision Log
+
+**Revision 2.2 — 2026-11-24**
+
+- **Phase 1:** added the chunking strategy for task 1.2, derived from the spike data in `data/spike/`. It covers one chunk per source and section, the section vocabulary, the 47-chunk expectation, label-only templates, volatile values kept out of the hash, the PII scan at chunk time, and the 1.2 test list. Two acceptance criteria added.
 
 **Revision 2.1 — 2026-11-23**
 
