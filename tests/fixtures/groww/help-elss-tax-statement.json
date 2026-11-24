@@ -1,0 +1,21 @@
+{
+ "page": "/help/[hnsSuperCategoryId]/[hnsCategoryId]/[hnsQuestionId]",
+ "props": {
+  "pageProps": {
+   "initialLandingData": [
+    {
+     "superCategory": []
+    },
+    {
+     "questionTitle": "What is a mutual funds ELSS report?",
+     "shortQuestionTitle": "ELSS statement",
+     "questionId": "how-to-download-tax-statement--for-elss--77",
+     "answerHtml": "<div><font face=\"Roboto\" size=\"2\">The ELSS (Equity Linked Savings Scheme) report shows your purchases in ELSS mutual funds and the total amount you invested in the selected financial year.&#160;</font></div><div><font face=\"Roboto\" size=\"2\"><br></font></div><div><font face=\"Roboto\" size=\"2\">Here's how you can download it:</font></div><div><ol><li><font face=\"Roboto\" size=\"2\">Go to your profile.</font></li><li><font face=\"Roboto\" size=\"2\">Select the 'Reports' option.</font></li><li><font face=\"Roboto\" size=\"2\">Under 'Tax', find 'Mutual Fund - ELSS statement'.</font></li><li><font face=\"Roboto\" size=\"2\">Click on 'Download'.</font></li></ol></div><div><font face=\"Roboto\" size=\"2\">Note: The password to open the report is your PAN number in capital letters.</font></div>",
+     "active": true,
+     "language": "EN"
+    }
+   ],
+   "questionId": "how-to-download-tax-statement--for-elss--77"
+  }
+ }
+}

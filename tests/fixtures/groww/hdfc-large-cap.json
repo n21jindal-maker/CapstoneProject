@@ -1,0 +1,118 @@
+{
+ "page": "/mutual-funds/[searchId]",
+ "props": {
+  "pageProps": {
+   "mfServerSideData": {
+    "scheme_name": "HDFC Large Cap Fund Direct Growth",
+    "search_id": "hdfc-large-cap-fund-direct-growth",
+    "fund_house": "HDFC Mutual Fund",
+    "category": "Equity",
+    "sub_category": "Large Cap",
+    "plan_type": "Direct",
+    "scheme_type": "Growth",
+    "description": "The scheme seeks to provide long-term capital appreciation/income by investing predominantly in Large-Cap companies.",
+    "expense_ratio": "0.99",
+    "base_expense_ratio": "0.81",
+    "exit_load": "Exit load of 1% if redeemed within 1 year",
+    "min_sip_investment": 100,
+    "min_investment_amount": 100,
+    "mini_additional_investment": 100,
+    "sip_allowed": true,
+    "lumpsum_allowed": true,
+    "available_for_investment": true,
+    "lock_in": {
+     "years": null,
+     "months": null,
+     "days": null
+    },
+    "benchmark": "NIFTY 100 TRI",
+    "benchmark_name": "NIFTY 100 Total Return Index",
+    "fund_manager": "Prashant Jain",
+    "nfo_risk": "Moderately High Riskometer",
+    "category_info": {
+     "category": "Equity",
+     "category_helper_text": "Invests in stocks as per Contrarian investment strategy",
+     "definition": "",
+     "sub_type": "Contra",
+     "tax_impact": "If you redeem within one year, returns are taxed at 20%. If you redeem after one year, returns exceeding Rs 1.25 lakh in a financial year are taxed at 12.5%.",
+     "description": "Contra funds follow Contrarian strategy which means investing in stocks in contrast to the prevailing sentiment. Minimum investment in equity is 65%.",
+     "tags": null
+    },
+    "stamp_duty": "0.005% (from July 1st, 2020)",
+    "nav": 1277.914,
+    "nav_date": "23-Nov-2026",
+    "aum": 37466.3,
+    "groww_rating": 4,
+    "historic_fund_expense": [
+     {
+      "expense_ratio": 0.99,
+      "base_expense_ratio": 0.81,
+      "as_on_date": "2026-11-19T00:00:00",
+      "frequency": null,
+      "turn_over_ratio": null
+     },
+     {
+      "expense_ratio": 0.99,
+      "base_expense_ratio": 0.81,
+      "as_on_date": "2026-11-18T00:00:00",
+      "frequency": null,
+      "turn_over_ratio": null
+     }
+    ],
+    "historic_exit_loads": [
+     {
+      "cdsc": true,
+      "note": "Exit load of 1% if redeemed within 1 year",
+      "as_on_date": "2015-05-08T00:00:00",
+      "front_load": 0,
+      "back_load": 0
+     },
+     {
+      "cdsc": true,
+      "note": "Exit load of 1% if redeemed within 18 months",
+      "as_on_date": "2015-02-16T00:00:00",
+      "front_load": 0,
+      "back_load": 0
+     }
+    ],
+    "return_stats": [
+     {
+      "risk": "Very High",
+      "risk_rating": null,
+      "return1y": 0.53,
+      "return3y": 10.42
+     }
+    ],
+    "fund_manager_details": [
+     {
+      "person_name": "Rahul Baijal",
+      "date_from": "2022-07-28T18:30:00.000Z",
+      "education": "Mr. Baijal has done PGDM(MBA) from IIM Calcutta and is an engineering graduate o",
+      "experience": "Prior to joining HDFC Mutual Fund, he has worked with Sundaram Mutual Fund, Bhar"
+     },
+     {
+      "person_name": "Dhruv Muchhal",
+      "date_from": "2023-06-21T18:30:00.000Z",
+      "education": "Mr. Dhruv has done B.Com, CA and CFA",
+      "experience": "Prior to joining HDFC MF,he has worked with Motilal Oswal Financial Services Ltd"
+     }
+    ],
+    "holdings": [
+     {
+      "company_name": "ICICI Bank Ltd",
+      "nature_name": "EQUITY",
+      "corpus_per": 10.3,
+      "sector_name": "Financial"
+     },
+     {
+      "company_name": "Bharti Airtel Ltd",
+      "nature_name": "EQUITY",
+      "corpus_per": 7.23,
+      "sector_name": "Technology"
+     }
+    ],
+    "additional_details": null
+   }
+  }
+ }
+}

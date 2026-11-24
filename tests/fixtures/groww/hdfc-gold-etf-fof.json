@@ -1,0 +1,126 @@
+{
+ "page": "/mutual-funds/[searchId]",
+ "props": {
+  "pageProps": {
+   "mfServerSideData": {
+    "scheme_name": "HDFC Gold ETF Fund of Fund Direct Plan Growth",
+    "search_id": "hdfc-gold-etf-fund-of-fund-direct-plan-growth",
+    "fund_house": "HDFC Mutual Fund",
+    "category": "Commodities",
+    "sub_category": "Gold",
+    "plan_type": "Direct",
+    "scheme_type": "Growth",
+    "description": "The Scheme seeks to generate capital appreciation by investing in units of HDFC Gold Exchange Traded Fund.",
+    "expense_ratio": "0.2",
+    "base_expense_ratio": "0.17",
+    "exit_load": "Exit load of 1%, if redeemed within 15 days.",
+    "min_sip_investment": 0,
+    "min_investment_amount": 0,
+    "mini_additional_investment": 0,
+    "sip_allowed": false,
+    "lumpsum_allowed": false,
+    "available_for_investment": false,
+    "lock_in": {
+     "years": null,
+     "months": null,
+     "days": null
+    },
+    "benchmark": "Domestic Price of Gold",
+    "benchmark_name": "Domestic Price of Gold",
+    "fund_manager": "Krishan Daga",
+    "nfo_risk": "Moderately High Riskometer",
+    "category_info": {
+     "category": null,
+     "category_helper_text": null,
+     "definition": null,
+     "sub_type": null,
+     "tax_impact": "If you redeem within two years, returns are taxed as per your Income Tax slab. If you redeem after two years, returns are taxed at 12.5%.",
+     "description": null,
+     "tags": null
+    },
+    "stamp_duty": "0.005% (from July 1st, 2020)",
+    "nav": 38.7337,
+    "nav_date": "23-Nov-2026",
+    "aum": 11488.11,
+    "groww_rating": 3,
+    "historic_fund_expense": [
+     {
+      "expense_ratio": 0.2,
+      "base_expense_ratio": 0.17,
+      "as_on_date": "2026-11-19T00:00:00",
+      "frequency": null,
+      "turn_over_ratio": null
+     },
+     {
+      "expense_ratio": 0.2,
+      "base_expense_ratio": 0.17,
+      "as_on_date": "2026-11-18T00:00:00",
+      "frequency": null,
+      "turn_over_ratio": null
+     }
+    ],
+    "historic_exit_loads": [
+     {
+      "cdsc": true,
+      "note": "Exit load of 1%, if redeemed within 15 days.",
+      "as_on_date": "2022-12-05T05:30:00",
+      "front_load": 0,
+      "back_load": 0
+     },
+     {
+      "cdsc": true,
+      "note": "Exit load of 1%, if redeemed within 15 days.",
+      "as_on_date": "2022-12-05T05:30:00",
+      "front_load": 0,
+      "back_load": 0
+     }
+    ],
+    "return_stats": [
+     {
+      "risk": "High",
+      "risk_rating": null,
+      "return1y": 0.61,
+      "return3y": 25.38
+     }
+    ],
+    "fund_manager_details": [
+     {
+      "person_name": "Arun Agarwal",
+      "date_from": "2023-02-14T18:30:00.000Z",
+      "education": "Mr. Agarwal is a B.Com. and Chartered Accountant",
+      "experience": "Prior to joining HDFC Asset Management Company Limited, he has worked with SBI F"
+     },
+     {
+      "person_name": "Nandita Menezes",
+      "date_from": "2025-03-28T18:30:00.000Z",
+      "education": "CA (ICAI, INDIA), B.Com (University of Mumbai)",
+      "experience": "Prior to joining HDFC AMC, she was associated with S.V. Ghatalia & Associates LL"
+     }
+    ],
+    "holdings": [
+     {
+      "company_name": "HDFC Gold ETF",
+      "nature_name": "MF",
+      "corpus_per": 100.04,
+      "sector_name": "Unspecified"
+     },
+     {
+      "company_name": "Repo",
+      "nature_name": "CASH",
+      "corpus_per": 0.03,
+      "sector_name": "Unspecified"
+     },
+     {
+      "company_name": "Net Payables",
+      "nature_name": "CASH",
+      "corpus_per": -0.07,
+      "sector_name": "Unspecified"
+     }
+    ],
+    "additional_details": {
+     "lock_in_yrs": null
+    }
+   }
+  }
+ }
+}

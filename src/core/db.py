@@ -23,6 +23,7 @@ import uuid
 from datetime import UTC, date, datetime
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     Date,
     DateTime,
@@ -105,14 +106,18 @@ class CorpusChunk(Base):
 
     __tablename__ = "corpus_chunk"
 
-    chunk_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    # Deterministic: sha256(scheme_id|section_key|chunk_index)[:16] (arch §5.3), set by the chunker.
+    chunk_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     scheme_id: Mapped[str] = mapped_column(String(64), ForeignKey("source_registry.scheme_id"))
+    section_key: Mapped[str] = mapped_column(String(64), index=True)
     source_url: Mapped[str] = mapped_column(String(1024))
     document_type: Mapped[str] = mapped_column(String(64))
     fetched_on: Mapped[date] = mapped_column(Date)
     content_hash: Mapped[str] = mapped_column(String(64), index=True)
     chunk_index: Mapped[int] = mapped_column(Integer, default=0)
     text_preview: Mapped[str] = mapped_column(String(512))  # first 512 chars for display
+    as_of: Mapped[date | None] = mapped_column(Date, nullable=True)  # source's as-of; not hashed
+    source_fields: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)  # JSON paths
 
 
 class PulseWindow(Base):

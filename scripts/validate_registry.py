@@ -8,6 +8,8 @@ Checks:
   3. All source URLs are from allowed citation domains.
   4. No duplicate scheme_ids.
   5. Required fields are non-empty.
+  6. Every topic is in the section vocabulary (src/ingestion/sections.py);
+     help articles may only list help-article sections.
 
 Run before every ingestion cycle:
     python scripts/validate_registry.py
@@ -23,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.core.config import settings
 from src.core.logging import configure_logging, get_logger
 from src.core.registry import SourceRegistry
+from src.ingestion.sections import DOCUMENT_TYPES, HELP_ARTICLE_SECTIONS, VALID_TOPICS
 
 configure_logging("INFO")
 log = get_logger("scripts.validate_registry")
@@ -34,8 +37,6 @@ EXPECTED_SCHEME_IDS = {
     "hdfc-elss",
     "hdfc-gold-etf-fof",
 }
-
-REQUIRED_DOCUMENT_TYPES = {"scheme_page"}
 
 
 def validate(registry_path: Path | None = None) -> bool:
@@ -93,11 +94,23 @@ def validate(registry_path: Path | None = None) -> bool:
             )
 
         # Document type known
-        if scheme.document_type not in REQUIRED_DOCUMENT_TYPES:
+        if scheme.document_type not in DOCUMENT_TYPES:
             warnings.append(
                 f"[{scheme.scheme_id}] Unknown document_type: {scheme.document_type!r} "
-                f"(expected one of {REQUIRED_DOCUMENT_TYPES})"
+                f"(expected one of {sorted(DOCUMENT_TYPES)})"
             )
+
+        # Topics from the section vocabulary
+        unknown = sorted(set(scheme.topics) - VALID_TOPICS)
+        if unknown:
+            errors.append(
+                f"[{scheme.scheme_id}] topics not in the section vocabulary: {unknown} "
+                f"(see src/ingestion/sections.py)"
+            )
+        if scheme.is_scheme_independent:
+            not_help = sorted(set(scheme.topics) - HELP_ARTICLE_SECTIONS)
+            if not_help:
+                errors.append(f"[{scheme.scheme_id}] help article lists scheme topics: {not_help}")
 
     # 6. Check refusal links are non-empty
     if not registry.amfi_education_link():

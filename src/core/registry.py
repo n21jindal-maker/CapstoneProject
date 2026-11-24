@@ -38,6 +38,11 @@ class SchemeSource(BaseModel):
     active: bool = True
     topics: list[str] = []
 
+    @property
+    def is_scheme_independent(self) -> bool:
+        """Help articles apply to every scheme: never counted or filtered as a scheme."""
+        return self.document_type == "help_article"
+
     @field_validator("source_url")
     @classmethod
     def validate_url(cls, v: str) -> str:
@@ -87,7 +92,11 @@ class SourceRegistry:
     # ── Accessors ──────────────────────────────────────────────────────────────
 
     def active_schemes(self) -> list[SchemeSource]:
-        """Return all schemes where active=True."""
+        """Active entries that describe a scheme (help articles excluded)."""
+        return [s for s in self._config.sources if s.active and not s.is_scheme_independent]
+
+    def active_sources(self) -> list[SchemeSource]:
+        """Every active entry, help articles included: what ingestion fetches."""
         return [s for s in self._config.sources if s.active]
 
     def all_schemes(self) -> list[SchemeSource]:
@@ -126,8 +135,8 @@ class SourceRegistry:
         return list(self._config.allowed_citation_domains)
 
     def source_urls(self) -> list[str]:
-        """Return URLs of all active schemes."""
-        return [s.source_url for s in self.active_schemes()]
+        """Return URLs of all active sources."""
+        return [s.source_url for s in self.active_sources()]
 
 
 # ── Module-level singleton ────────────────────────────────────────────────────

@@ -1,0 +1,118 @@
+{
+ "page": "/mutual-funds/[searchId]",
+ "props": {
+  "pageProps": {
+   "mfServerSideData": {
+    "scheme_name": "HDFC Small Cap Fund Direct Growth",
+    "search_id": "hdfc-small-cap-fund-direct-growth",
+    "fund_house": "HDFC Mutual Fund",
+    "category": "Equity",
+    "sub_category": "Small Cap",
+    "plan_type": "Direct",
+    "scheme_type": "Growth",
+    "description": "The scheme seeks to provide long-term capital appreciation /income by investing predominantly in Small-Cap companies.",
+    "expense_ratio": "0.79",
+    "base_expense_ratio": "0.64",
+    "exit_load": "Exit load of 1% if redeemed within 1 year",
+    "min_sip_investment": 100,
+    "min_investment_amount": 100,
+    "mini_additional_investment": 100,
+    "sip_allowed": true,
+    "lumpsum_allowed": true,
+    "available_for_investment": true,
+    "lock_in": {
+     "years": null,
+     "months": null,
+     "days": null
+    },
+    "benchmark": "BSE 250 SmallCap TRI",
+    "benchmark_name": "BSE 250 SmallCap Total Return Index",
+    "fund_manager": "Chirag Setalvad",
+    "nfo_risk": "Moderately High Riskometer",
+    "category_info": {
+     "category": "Equity",
+     "category_helper_text": "Invests in stocks as per Contrarian investment strategy",
+     "definition": "",
+     "sub_type": "Contra",
+     "tax_impact": "If you redeem within one year, returns are taxed at 20%. If you redeem after one year, returns exceeding Rs 1.25 lakh in a financial year are taxed at 12.5%.",
+     "description": "Contra funds follow Contrarian strategy which means investing in stocks in contrast to the prevailing sentiment. Minimum investment in equity is 65%.",
+     "tags": null
+    },
+    "stamp_duty": "0.005% (from July 1st, 2020)",
+    "nav": 155.307,
+    "nav_date": "23-Nov-2026",
+    "aum": 38960.36,
+    "groww_rating": 2,
+    "historic_fund_expense": [
+     {
+      "expense_ratio": 0.79,
+      "base_expense_ratio": 0.64,
+      "as_on_date": "2026-11-19T00:00:00",
+      "frequency": null,
+      "turn_over_ratio": null
+     },
+     {
+      "expense_ratio": 0.79,
+      "base_expense_ratio": 0.64,
+      "as_on_date": "2026-11-18T00:00:00",
+      "frequency": null,
+      "turn_over_ratio": null
+     }
+    ],
+    "historic_exit_loads": [
+     {
+      "cdsc": true,
+      "note": "Exit load of 1% if redeemed within 1 year",
+      "as_on_date": "2015-05-08T00:00:00",
+      "front_load": 0,
+      "back_load": 0
+     },
+     {
+      "cdsc": true,
+      "note": "Exit load of 2% if redeemed within 12 months, 1% if redeemed after 12 months but within 24 months and 0.50% if redeemed after 24 months but within 36 months",
+      "as_on_date": "2014-12-18T00:00:00",
+      "front_load": 0,
+      "back_load": 0
+     }
+    ],
+    "return_stats": [
+     {
+      "risk": "Very High",
+      "risk_rating": null,
+      "return1y": -3.11,
+      "return3y": 8.35
+     }
+    ],
+    "fund_manager_details": [
+     {
+      "person_name": "Dhruv Muchhal",
+      "date_from": "2023-06-21T18:30:00.000Z",
+      "education": "Mr. Dhruv has done B.Com, CA and CFA",
+      "experience": "Prior to joining HDFC MF,he has worked with Motilal Oswal Financial Services Ltd"
+     },
+     {
+      "person_name": "Chirag Setalvad",
+      "date_from": "2014-06-27T18:30:00.000Z",
+      "education": "Mr. Setalvad is a B. Sc and MBA from University of North Carolina.",
+      "experience": "Prior to joining HDFC AMC he has worked with New Vernon Advisory Services Ltd., "
+     }
+    ],
+    "holdings": [
+     {
+      "company_name": "Repo",
+      "nature_name": "CASH",
+      "corpus_per": 9.97,
+      "sector_name": "Unspecified"
+     },
+     {
+      "company_name": "Firstsource Solutions Ltd",
+      "nature_name": "EQUITY",
+      "corpus_per": 4.41,
+      "sector_name": "Industrials"
+     }
+    ],
+    "additional_details": null
+   }
+  }
+ }
+}

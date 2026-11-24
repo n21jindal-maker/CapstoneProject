@@ -47,6 +47,28 @@ class TestUpsertAndQuery:
         assert hits[0].metadata["fetched_on"] == "2026-11-21"
         assert hits[0].metadata["scheme_id"] == "hdfc-large-cap"
 
+    def test_chunk_section_metadata_is_stored(self, store):
+        chunk = Chunk(
+            chunk_id="er",
+            scheme_id="hdfc-large-cap",
+            source_url="https://groww.in/mutual-funds/hdfc-large-cap",
+            document_type="scheme_page",
+            fetched_on=date(2026, 11, 24),
+            content_hash="h",
+            text="HDFC Large Cap Fund Direct Growth — Expense ratio: 0.99%.",
+            section_key="expense_ratio",
+            chunk_index=0,
+            as_of=date(2026, 11, 19),
+            source_fields=("scheme_name", "expense_ratio"),
+        )
+        store.upsert([chunk, _chunk("plain")], [[1.0, 0.0], [0.0, 1.0]])
+        meta = store.collection.get(ids=["er", "plain"], include=["metadatas"])["metadatas"]
+        assert meta[0]["section_key"] == "expense_ratio"
+        assert meta[0]["chunk_index"] == 0
+        assert meta[0]["as_of"] == "2026-11-19"
+        assert meta[0]["source_fields"] == "scheme_name,expense_ratio"
+        assert "as_of" not in meta[1]  # Chroma metadata cannot hold None
+
     def test_upsert_same_id_replaces_not_duplicates(self, store):
         store.upsert([_chunk("a", h="old")], [[1.0, 0.0]])
         store.upsert([_chunk("a", h="new")], [[1.0, 0.0]])

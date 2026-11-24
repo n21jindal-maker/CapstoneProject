@@ -114,6 +114,9 @@ class TestDatabaseModels:
             fetched_on=date.today(),
             content_hash="abc123def456",
             text_preview="Exit Load: 1% if redeemed within 1 year.",
+            section_key="exit_load",
+            as_of=date(2026, 11, 19),
+            source_fields=["scheme_name", "exit_load"],
         )
         db_session.add(chunk)
         await db_session.commit()
@@ -124,6 +127,9 @@ class TestDatabaseModels:
         fetched = result.scalar_one()
         assert fetched.content_hash == "abc123def456"
         assert fetched.scheme_id == "hdfc-mid-cap"
+        assert fetched.section_key == "exit_load"
+        assert fetched.as_of == date(2026, 11, 19)
+        assert fetched.source_fields == ["scheme_name", "exit_load"]
 
     async def test_agent_log_stores_hash_not_content(self, db_session) -> None:
         question = Question(
@@ -176,3 +182,9 @@ class TestDatabaseModels:
         fetched = result.scalar_one()
         assert fetched.is_canonical is True
         assert fetched.reuse_count == 0
+
+
+def test_corpus_chunk_id_has_no_random_default() -> None:
+    # chunk_id is deterministic (arch §5.3) and always set by the chunker.
+    assert CorpusChunk.__table__.c.chunk_id.default is None
+    assert CorpusChunk.__table__.c.section_key.nullable is False

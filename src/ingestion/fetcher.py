@@ -21,7 +21,7 @@ Usage
     from src.ingestion.fetcher import PageFetcher
 
     async with PageFetcher() as fetcher:
-        results = await fetcher.fetch_all(source_registry.active_schemes())
+        results = await fetcher.fetch_all(source_registry.active_sources())
 """
 
 from __future__ import annotations

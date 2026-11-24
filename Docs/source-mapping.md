@@ -108,6 +108,7 @@ For reference when building the golden set (task 1.13). Values change, so re-che
 | **Superseded loads** | `historic_exit_loads` lists 2013–2015 loads (e.g. Small Cap 2% / 1% / 0.5% over 36 months). | Use `exit_load` only. |
 | **Wrong `category_info` labels** | `category_info` says Large, Mid and Small Cap and ELSS are all "Contra" funds ("Invests in stocks as per Contrarian investment strategy"). None of them is a contra fund. | Read only `category_info.tax_impact`, which matches the page. |
 | **Renamed scheme** | Registry: "HDFC Mid Cap Opportunities Fund - Direct Plan Growth". Page: "HDFC Mid Cap Fund Direct Growth". | Use the page's `scheme_name` in chunks. Keep the old name as an alias for scheme matching (task 1.7). |
+| **Emails differ between JSON and HTML** | The CAS article's JSON has `donotreply@camsonline.com`; the served HTML shows "[email protected]" (Cloudflare email obfuscation). | Read the JSON. The chunker redacts the address anyway (PII scan at chunk time). |
 | **`*` and `$` in robots.txt** | Groww's robots.txt has `Disallow: /pages/*` and `Allow: /mutual-funds/compare$`. | Already handled by the RFC 9309 parser. Scheme pages and `/help/` are allowed. |
 
 ---
@@ -128,13 +129,13 @@ Groww lists its help articles in `https://groww.in/support-sitemap.xml` (956 URL
 - A capital-gains download question gets **"not covered"**, naming what was searched.
 - Re-check article `--50` when the registry is next reviewed.
 
-**Registry shape (needed by tasks 1.2 and 1.7, not added yet).** These articles are not schemes. Adding them as ordinary `sources` entries today would break three assumptions:
+**Registry shape (added in task 1.2).** These articles are not schemes. As ordinary `sources` entries they would have broken three assumptions, so `SchemeSource.is_scheme_independent` marks them, and `active_schemes()` leaves them out:
 
 1. The parser only knows scheme pages.
 2. Task 1.5's "fail loudly if any *scheme* yields zero data" would count them as schemes.
 3. Task 1.7's scheme filter would hide them from scheme-specific questions.
 
-Proposed entry, once 1.2 can parse `help_article` and 1.7 treats help articles as scheme-independent:
+The entries as added to `config/source_registry.yaml`:
 
 ```yaml
   - scheme_id: "groww-help-elss-tax-statement"   # source id; not a scheme

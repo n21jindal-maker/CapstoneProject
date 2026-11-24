@@ -43,6 +43,10 @@ class Chunk:
     fetched_on: date
     content_hash: str
     text: str
+    section_key: str = ""
+    chunk_index: int = 0
+    as_of: date | None = None  # source's own as-of date (e.g. expense ratio); not hashed
+    source_fields: tuple[str, ...] = ()  # JSON paths the text was built from
 
 
 @dataclass(frozen=True)
@@ -106,6 +110,11 @@ class VectorStore:
                     "document_type": c.document_type,
                     "fetched_on": c.fetched_on.isoformat(),
                     "content_hash": c.content_hash,
+                    "section_key": c.section_key,
+                    "chunk_index": c.chunk_index,
+                    "source_fields": ",".join(c.source_fields),
+                    # Chroma metadata cannot hold None, so as_of is omitted when unknown.
+                    **({"as_of": c.as_of.isoformat()} if c.as_of else {}),
                 }
                 for c in chunks
             ],

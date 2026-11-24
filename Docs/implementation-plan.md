@@ -66,7 +66,7 @@ flowchart LR
 | Milestone | Phase(s) | Capability | Status (2026-11-23) |
 |---|---|---|---|
 | — | **Phase 0** | Project scaffolding, tooling, dev environment | **Done; carry-overs 0.10–0.17 closed** — 188 tests passing; first commit on `main` (2026-11-23). Still open: live LLM call (0.14, needs an API key), live OAuth (0.18, needs `credentials.json`); see §3 |
-| M1 | **Phase 1** | Facts-only RAG FAQ over official HDFC MF sources | **In progress** — 1.0 source spike and 1.1 page fetcher done (2026-11-24); see §4 |
+| M1 | **Phase 1** | Facts-only RAG FAQ over official HDFC MF sources | **In progress** — 1.0 source spike, 1.1 page fetcher and 1.2 parser & chunker done (2026-11-24); see §4 |
 | M2 | **Phase 2** | Review clustering, weekly pulse, fee explainer, Docs + Gmail via MCP | Not started |
 | M3 | **Phase 3** | Three parallel agents + orchestrator + reviewer | Not started |
 | M4 (capstone) | **Phase 4** | Cross-loop link (Support→Product + Product→Support) | Not started |
@@ -141,7 +141,7 @@ None (this is the foundation).
 |---|---|---|---|
 | 1.0 | **Source-structure spike** | Fetch each of the 5 pages. Decide whether facts come from server-rendered HTML or an embedded JSON payload (arch §6.1 "Parsing strategy"). Map every required topic to a field or selector per scheme; list topics that are absent (statement/capital-gains download steps are expected to be — arch §18, decision 5). | `Docs/source-mapping.md` + decision on help pages — **done 2026-11-24**: facts come from the embedded `__NEXT_DATA__` JSON (HTML class names are build-hashed); two JSON fields are stale and banned; statement steps from 2 Groww help articles; MF capital-gains download steps stay "not covered" |
 | 1.1 | **Page fetcher** | Build a fetcher that reads each URL from the source registry, downloads the page content, and handles HTTP errors. Fixed User-Agent, ≤1 request/second, `robots.txt` check, timeouts; classifies failures as `ingestion_fetch_failed`. | `fetcher` module — **done 2026-11-24**: `src/ingestion/fetcher.py` + RFC 9309 robots.txt parser `src/ingestion/robots.py`, 80 tests; live run fetched all 5 pages (HTTP 200, ~0.4–0.5 MB, each embeds `__NEXT_DATA__` JSON) |
-| 1.2 | **Page parser & chunker** | Parse the fetched page's embedded JSON using the 1.0 mapping. One chunk per source per `section_key`, following the [chunking strategy](#chunking-strategy-task-12) below (47 chunks for the current registry). Each chunk stores: `scheme_id`, `section_key`, `chunk_index`, `source_url`, `document_type`, `fetched_on`, `content_hash`. Deterministic `chunk_id` (arch §5.3). Emit `ingestion_parse_empty` and `topic_missing` where they apply. | `parser` + `chunker` modules (scheme page + help article); migration adding `section_key`, `as_of`, `source_fields`; section vocabulary enforced in `validate_registry.py` |
+| 1.2 | **Page parser & chunker** | Parse the fetched page's embedded JSON using the 1.0 mapping. One chunk per source per `section_key`, following the [chunking strategy](#chunking-strategy-task-12) below (47 chunks for the current registry). **Done 2026-11-24:** `src/ingestion/parser.py`, `chunker.py`, `sections.py`; migration `062780e697a1`; 90 new tests, including a cross-check against the real spike pages. Each chunk stores: `scheme_id`, `section_key`, `chunk_index`, `source_url`, `document_type`, `fetched_on`, `content_hash`. Deterministic `chunk_id` (arch §5.3). Emit `ingestion_parse_empty` and `topic_missing` where they apply. | `parser` + `chunker` modules (scheme page + help article); migration adding `section_key`, `as_of`, `source_fields`; section vocabulary enforced in `validate_registry.py` |
 | 1.3 | **Embedding pipeline** | Embed chunks using the model pinned in 0.14. Store embeddings + metadata in the vector store and the metadata mirror (512-char preview) in SQL. | `embedder` module |
 | 1.4 | **Diff-based re-embedding** | On subsequent runs, compare `content_hash` of each chunk against the stored version. Re-embed only changed or added chunks; delete chunk IDs that disappeared. Update `fetched_on` on **every** successful confirmation, including unchanged chunks (arch §6.1). | Diff logic in `embedder` |
 | 1.5 | **Ingestion orchestrator** | Wire fetcher → parser → chunker → embedder. Read from the source registry. Take the ingestion run lock (0.16). Apply the failure-mode table (arch §6.1): fail loudly on the first run if any scheme yields zero data. Embed a scheme's chunks fully before upserting (atomic per scheme). Log sources fetched, changed and failed into `PIPELINE_RUN.summary`. | `ingestion_pipeline` module |
@@ -163,7 +163,7 @@ Derived from the five scheme pages and two help articles in `data/spike/` (fetch
 
 **Unit: one chunk per source per `section_key`.** Every topic's facts are short: 60–290 characters on scheme pages, 380–570 on help articles. So chunks are **not** split by size, and fixed-size or sliding-window chunking is ruled out. It would mix topics (exit load with tax, for example) and break the one-chunk, one-citation design. `chunk_index` is 0 for every chunk today. A chunk over 1,500 characters (none at present) is split at step or paragraph boundaries into indexes 1, 2, …, and logged as `chunk_split` so the source change is visible.
 
-**Section vocabulary.** A fixed list. Registry `topics` must use these keys, and `validate_registry.py` enforces it.
+**Section vocabulary.** A fixed list (`src/ingestion/sections.py`). Registry `topics` must use these keys, plus `section_80c`: a required topic that no source has, listed so its absence is logged. `validate_registry.py` enforces this, and also rejects scheme topics on a help article.
 
 | `section_key` | Built from (source-mapping §3) | Present on |
 |---|---|---|
@@ -180,11 +180,12 @@ Derived from the five scheme pages and two help articles in `data/spike/` (fetch
 | `tax` | `category_info.tax_impact`, `stamp_duty` | All 5 |
 | `statement_download` | help article `questionTitle` and `answerHtml` | 2 help articles |
 
-Registry follow-ups:
+Registry changes (done in 1.2):
 - `risk_classification` (Small Cap) becomes `riskometer`.
 - `expense_structure` (Gold FoF) becomes `expense_ratio` + `underlying_etf`.
 - `section_80c` (ELSS) stays listed, so its absence is logged as `topic_missing` on every run.
-- Each scheme lists every section it actually has. Today, for example, Large Cap lists 4 of its 9.
+- Each scheme lists every section it actually has (Large Cap listed only 4 of its 9).
+- `scheme_name` is the name the page shows. The two help articles are registry entries with `document_type: help_article`; `active_schemes()` excludes them, and `active_sources()` (what ingestion fetches) includes them.
 
 **Expected count for the current registry: 47 chunks.** That is 9 each for Large, Mid and Small Cap, 10 for ELSS, 8 for the Gold FoF, and 1 for each of the 2 help articles. A different count from an unchanged page is a parser regression.
 
@@ -785,6 +786,10 @@ Maps each requirement in [problemStatement.md](problemStatement.md) to the tasks
 ---
 
 ## 14. Revision Log
+
+**Revision 2.3 — 2026-11-24**
+
+- **Phase 1:** task 1.2 done. Recorded two decisions: `section_80c` is a valid topic with no source, and a mutual-fund holding counts as the underlying fund only at 50% or more of assets.
 
 **Revision 2.2 — 2026-11-24**
 

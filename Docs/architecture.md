@@ -388,7 +388,7 @@ erDiagram
 
 **Physical layout.** `CORPUS_CHUNK` is split across two stores that share the same `chunk_id`: the vector store (ChromaDB) holds the full text, embedding and metadata; the SQL table holds the metadata plus a 512-character preview for the Sources panel. Everything else lives in the SQL metadata store.
 
-**Implementation status (Phase 0 code vs. this model).** Phase 0 created `source_registry`, `corpus_chunk`, `pulse_window`, `review`, `theme`, `theme_review`, `pulse`, `fee_explainer`, `question`, `draft`, `agent_log` and `support_signal` in `src/core/db.py`; the carry-overs added `pipeline_run` and `alert` (migration 2). Not yet built: `QUESTION_CLUSTER_EVENT`, `ACTION_LOG`, and the new columns on `CORPUS_CHUNK` (`section_key`), `QUESTION` (`session_id`, `cluster_key`, `compliance_flags`, `pii_redaction_count`), `DRAFT` (versioning, `draft_type`, snapshot and approval-hash fields), `FEE_EXPLAINER` (`pulse_id`, `offered_count`), `AGENT_LOG` (`prompt_version`, `status`, `round`), `PULSE` (`status`, `taxonomy_version`) and `SUPPORT_SIGNAL` (`cluster_key`, `consumed`). Each arrives as an Alembic migration in the phase that first needs it (see the implementation plan).
+**Implementation status (Phase 0 code vs. this model).** Phase 0 created `source_registry`, `corpus_chunk`, `pulse_window`, `review`, `theme`, `theme_review`, `pulse`, `fee_explainer`, `question`, `draft`, `agent_log` and `support_signal` in `src/core/db.py`; the carry-overs added `pipeline_run` and `alert` (migration 2). Not yet built: `QUESTION_CLUSTER_EVENT`, `ACTION_LOG`, and `QUESTION` (`session_id`, `cluster_key`, `compliance_flags`, `pii_redaction_count`), `DRAFT` (versioning, `draft_type`, snapshot and approval-hash fields), `FEE_EXPLAINER` (`pulse_id`, `offered_count`), `AGENT_LOG` (`prompt_version`, `status`, `round`), `PULSE` (`status`, `taxonomy_version`) and `SUPPORT_SIGNAL` (`cluster_key`, `consumed`). Each arrives as an Alembic migration in the phase that first needs it (see the implementation plan).
 
 ### 5.2 Data Flow Invariants
 
@@ -409,7 +409,7 @@ erDiagram
 | **Timestamps** | Stored timezone-aware in UTC; displayed in IST (`Asia/Kolkata`). No naive datetimes. A single injectable `Clock` is used everywhere, so tests can freeze and advance time (edge-cases 6.2, 6.6, C.1). |
 | **Windows** | Half-open `[start, end)`. Pulse window = `[previous window_end, run.started_at)`; the first window starts at the backfill cutoff. Rolling signal window = `[now − 7 days, now)`. |
 | **User-facing dates** | `last_checked` / `fetched_on` shown as a calendar date in IST. |
-| **`chunk_id`** | Deterministic: `sha256(scheme_id + "|" + section_key + "|" + chunk_index)[:16]`, stable across runs so upserts replace rather than duplicate. *(Phase 0 code defaults to uuid4 — change in Phase 1.)* |
+| **`chunk_id`** | Deterministic: `sha256(scheme_id + "|" + section_key + "|" + chunk_index)[:16]`, stable across runs so upserts replace rather than duplicate. *(Done in task 1.2: `src/ingestion/chunker.py`; the model no longer has a uuid4 default.)* |
 | **`content_hash`** | SHA-256 of the chunk text after whitespace normalisation. |
 | **`hashed_store_id`** | HMAC-SHA256 of the Play Store review ID, keyed with a server secret (`HASH_SECRET`). A plain SHA-256 of a public ID can be re-linked by anyone who hashes the public listing. |
 | **`input_hash`** (agent log) | HMAC-SHA256 of the redacted input, truncated to 16 hex characters. *(Phase 0 code uses unsalted SHA-256 — switch when `HASH_SECRET` lands.)* |
@@ -1366,6 +1366,11 @@ These need an owner's call. Each has a recommendation and the phase by which it 
 
 ## 19. Revision Log
 
+**Revision 2.1 — 2026-11-24**
+
+- **Source spike (task 1.0):** §6.1 parsing-strategy result and §18 decision 5 resolved ([source-mapping.md](source-mapping.md)).
+- **Task 1.2:** deterministic `chunk_id` and the `CORPUS_CHUNK.section_key` column are built (§5.1, §5.3, known gaps).
+
 **Revision 2 — 2026-11-21**
 
 *Corrections*
@@ -1388,7 +1393,7 @@ These need an owner's call. Each has a recommendation and the phase by which it 
 - §13.3 metrics; §13.4 retention.
 - §14 as-built stack; §15 eleven additional failure modes; ADR-7 to ADR-10; §18 open decisions.
 
-*Known gaps between this document and the Phase 0 code* (each is a task in the implementation plan): random `chunk_id`; the Docs stub inserts at the top of the document; tables and columns listed under §5.1 "Implementation status". *(Closed by the Phase 0 carry-overs on 2026-11-21: unsalted `input_hash` → HMAC; no migrations → Alembic; deprecated SDK and shut-down models → `google-genai` with current models; `PIPELINE_RUN` and `ALERT` now exist.)*
+*Known gaps between this document and the Phase 0 code* (each is a task in the implementation plan): the Docs stub inserts at the top of the document; tables and columns listed under §5.1 "Implementation status". *(Closed by the Phase 0 carry-overs on 2026-11-21: unsalted `input_hash` → HMAC; no migrations → Alembic; deprecated SDK and shut-down models → `google-genai` with current models; `PIPELINE_RUN` and `ALERT` now exist.)*
 
 ---
 

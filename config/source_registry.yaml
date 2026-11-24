@@ -6,62 +6,119 @@
 # ============================================================
 
 sources:
+  # topics: section keys each page is expected to yield (src/ingestion/sections.py).
+  # A listed topic that yields no chunk is logged as topic_missing on every run.
+  # scheme_name is the name the page itself shows (Docs/source-mapping.md §4).
+
   - scheme_id: "hdfc-large-cap"
-    scheme_name: "HDFC Large Cap Fund - Direct Plan Growth"
+    scheme_name: "HDFC Large Cap Fund Direct Growth"
     source_url: "https://groww.in/mutual-funds/hdfc-large-cap-fund-direct-growth"
     document_type: "scheme_page"
     domain: "groww.in"
     active: true
     topics:
+      - overview
       - expense_ratio
+      - exit_load
+      - minimum_sip
+      - minimum_lumpsum
+      - riskometer
       - benchmark
       - fund_manager
-      - riskometer
+      - tax
 
+  # Formerly HDFC Mid-Cap Opportunities Fund.
   - scheme_id: "hdfc-mid-cap"
-    scheme_name: "HDFC Mid Cap Opportunities Fund - Direct Plan Growth"
+    scheme_name: "HDFC Mid Cap Fund Direct Growth"
     source_url: "https://groww.in/mutual-funds/hdfc-mid-cap-fund-direct-growth"
     document_type: "scheme_page"
     domain: "groww.in"
     active: true
     topics:
-      - exit_load
-      - riskometer
+      - overview
       - expense_ratio
+      - exit_load
+      - minimum_sip
+      - minimum_lumpsum
+      - riskometer
+      - benchmark
+      - fund_manager
+      - tax
 
   - scheme_id: "hdfc-small-cap"
-    scheme_name: "HDFC Small Cap Fund - Direct Plan Growth"
+    scheme_name: "HDFC Small Cap Fund Direct Growth"
     source_url: "https://groww.in/mutual-funds/hdfc-small-cap-fund-direct-growth"
     document_type: "scheme_page"
     domain: "groww.in"
     active: true
     topics:
+      - overview
+      - expense_ratio
       - exit_load
+      - minimum_sip
+      - minimum_lumpsum
       - riskometer
-      - risk_classification
+      - benchmark
+      - fund_manager
+      - tax
 
+  # section_80c is absent from the page (expected topic_missing).
   - scheme_id: "hdfc-elss"
-    scheme_name: "HDFC ELSS Tax Saver Fund - Direct Plan Growth"
+    scheme_name: "HDFC ELSS Tax Saver Fund Direct Plan Growth"
     source_url: "https://groww.in/mutual-funds/hdfc-elss-tax-saver-fund-direct-plan-growth"
     document_type: "scheme_page"
     domain: "groww.in"
     active: true
     topics:
-      - elss_lock_in
-      - section_80c
+      - overview
+      - expense_ratio
+      - exit_load
       - minimum_sip
       - minimum_lumpsum
+      - riskometer
+      - benchmark
+      - fund_manager
+      - tax
+      - elss_lock_in
+      - section_80c
 
+  # Not open for investment on Groww: minimum_sip and minimum_lumpsum are expected topic_missing.
   - scheme_id: "hdfc-gold-etf-fof"
-    scheme_name: "HDFC Gold ETF Fund of Fund - Direct Plan Growth"
+    scheme_name: "HDFC Gold ETF Fund of Fund Direct Plan Growth"
     source_url: "https://groww.in/mutual-funds/hdfc-gold-etf-fund-of-fund-direct-plan-growth"
     document_type: "scheme_page"
     domain: "groww.in"
     active: true
     topics:
-      - underlying_etf
-      - expense_structure
+      - overview
+      - expense_ratio
       - exit_load
+      - minimum_sip
+      - minimum_lumpsum
+      - riskometer
+      - benchmark
+      - fund_manager
+      - tax
+      - underlying_etf
+
+  # ── Help articles: not schemes; apply to every scheme (arch §18 decision 5) ──
+  - scheme_id: "groww-help-elss-tax-statement"
+    scheme_name: "Groww Help: How to download the ELSS tax statement"
+    source_url: "https://groww.in/help/mutual-funds/order/how-to-download-tax-statement--for-elss--77"
+    document_type: "help_article"
+    domain: "groww.in"
+    active: true
+    topics:
+      - statement_download
+
+  - scheme_id: "groww-help-cas"
+    scheme_name: "Groww Help: How to generate a Consolidated Account Statement (CAS)"
+    source_url: "https://groww.in/help/mutual-funds/mf-track-and-switch/how-to-generate-my-consolidated-account-statement--cas--from-the-cams-website--60"
+    document_type: "help_article"
+    domain: "groww.in"
+    active: true
+    topics:
+      - statement_download
 
 # ── Citation domains ──────────────────────────────────────────
 # Every citation URL in any reply or explainer MUST come from one of these domains.

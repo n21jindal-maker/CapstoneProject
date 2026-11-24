@@ -1,0 +1,21 @@
+{
+ "page": "/help/[hnsSuperCategoryId]/[hnsCategoryId]/[hnsQuestionId]",
+ "props": {
+  "pageProps": {
+   "initialLandingData": [
+    {
+     "superCategory": []
+    },
+    {
+     "questionTitle": "How do I generate my Consolidated Account Statement (CAS) from CAMS?",
+     "shortQuestionTitle": "How do I generate my Consolidated Account Statement (CAS)?",
+     "questionId": "how-to-generate-my-consolidated-account-statement--cas--from-the-cams-website--60",
+     "answerHtml": "<div><p><font face=\"Roboto\" size=\"2\">To get your CAS, follow these steps:</font></p><ol><li><font face=\"Roboto\" size=\"2\">Visit the official <b>CAMS website.</b></font></li><li><font face=\"Roboto\" size=\"2\">Click on 'MF Investor.'</font></li><li><font face=\"Roboto\" size=\"2\">Select 'Statement' and then choose 'CAS - CAMS+KFintech.'</font></li><li><font face=\"Roboto\" size=\"2\">Enter the following details:</font><ul><li><font face=\"Roboto\" size=\"2\">Statement Type: Detailed</font></li><li><font face=\"Roboto\" size=\"2\">Period: Specific Period (From 1st Jan 1990 to the present date)</font></li><li><font face=\"Roboto\" size=\"2\">Folio Listing: With zero balance folios</font></li><li><font face=\"Roboto\" size=\"2\">Email ID: Linked to your investments</font></li><li><font face=\"Roboto\" size=\"2\">Password: PAN number in uppercase</font></li></ul></li><li><font face=\"Roboto\" size=\"2\">Submit the details.</font></li><li><font face=\"Roboto\" size=\"2\">You'll receive your CAS via email from <a rel=\"noopener\">donotreply@camsonline.com</a> in PDF format.</font></li></ol><p><font face=\"Roboto\" size=\"2\">You can click on the 'CAMS' button below to go directly to the CAS - CAMS+KFintech page.&#160;</font></p></div>",
+     "active": true,
+     "language": "EN"
+    }
+   ],
+   "questionId": "how-to-generate-my-consolidated-account-statement--cas--from-the-cams-website--60"
+  }
+ }
+}
