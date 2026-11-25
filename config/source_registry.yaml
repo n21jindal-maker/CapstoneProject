@@ -68,6 +68,7 @@ sources:
     source_url: "https://groww.in/mutual-funds/hdfc-elss-tax-saver-fund-direct-plan-growth"
     document_type: "scheme_page"
     domain: "groww.in"
+    aliases: ["elss", "tax saver", "taxsaver"]
     active: true
     topics:
       - overview
@@ -88,6 +89,7 @@ sources:
     source_url: "https://groww.in/mutual-funds/hdfc-gold-etf-fund-of-fund-direct-plan-growth"
     document_type: "scheme_page"
     domain: "groww.in"
+    aliases: ["gold fund", "gold fof", "gold fund of fund", "hdfc gold"]
     active: true
     topics:
       - overview

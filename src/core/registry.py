@@ -37,6 +37,8 @@ class SchemeSource(BaseModel):
     domain: str
     active: bool = True
     topics: list[str] = []
+    # Extra names users call this scheme by, on top of the ones derived from scheme_name.
+    aliases: list[str] = []
 
     @property
     def is_scheme_independent(self) -> bool:

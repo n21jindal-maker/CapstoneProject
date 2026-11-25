@@ -199,15 +199,23 @@ class VectorStore:
         }
 
     def query(
-        self, embedding: list[float], top_k: int | None = None, scheme_id: str | None = None
+        self,
+        embedding: list[float],
+        top_k: int | None = None,
+        scheme_id: str | None = None,
+        where: dict[str, Any] | None = None,
     ) -> list[Hit]:
-        """Nearest chunks to *embedding*, best first. Empty list if the store is empty."""
+        """
+        Nearest chunks to *embedding*, best first. Empty list if the store is empty.
+
+        ``where`` is a Chroma metadata filter and takes precedence over ``scheme_id``.
+        """
         if self.count() == 0:
             return []
         res = self.collection.query(
             query_embeddings=[embedding],
             n_results=top_k or settings.rag_top_k,
-            where={"scheme_id": scheme_id} if scheme_id else None,
+            where=where or ({"scheme_id": scheme_id} if scheme_id else None),
             include=["documents", "metadatas", "distances"],
         )
         return [

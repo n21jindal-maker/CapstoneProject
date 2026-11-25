@@ -1,0 +1,113 @@
+# ============================================================
+# Topic descriptors — what the retriever's topic router compares a question with
+# (plan: Retrieval Strategy, task 1.7).
+# ============================================================
+# Each key is a section_key (src/ingestion/sections.py). The router embeds these phrases
+# once at start-up through the passage path, then picks the section whose descriptor is
+# closest to the question. Add a phrasing here to fix a miss: no code change required.
+# Abbreviations and help-article wording belong here too.
+#
+# Discipline (plan 1.13): write and tune descriptors against the DEV half of the golden set
+# and only score the held-out half. Descriptors are model-specific; re-measure if the
+# embedding model changes (the collection's model guard already forces a re-embed).
+# ============================================================
+
+topics:
+  expense_ratio:
+    - "Expense ratio of the fund"
+    - "total expense ratio (TER) charged annually as a percentage of assets"
+    - "annual running cost and fees of the fund"
+  exit_load:
+    - "Exit load of the fund"
+    - "charge or penalty for redeeming units early"
+    - "fee for withdrawing money before a period"
+  minimum_sip:
+    - "Minimum SIP amount"
+    - "smallest monthly systematic investment plan instalment"
+    - "least amount to start a SIP each month"
+  minimum_lumpsum:
+    - "Minimum first lumpsum investment"
+    - "smallest one-time investment amount"
+    - "minimum additional investment"
+  elss_lock_in:
+    - "Lock-in period of the ELSS fund"
+    - "how many years investment is locked in"
+    - "mandatory holding period before redemption"
+  riskometer:
+    - "Riskometer level of the fund"
+    - "how risky the fund is"
+    - "risk rating or risk grade of the scheme"
+  benchmark:
+    - "Benchmark index of the fund"
+    - "index the scheme is compared against"
+    - "benchmark the fund is measured against"
+  fund_manager:
+    - "Fund manager of the scheme"
+    - "who manages or runs the fund"
+    - "name of the portfolio manager"
+  tax:
+    - "Tax implication on redemption"
+    - "capital gains tax rules and stamp duty"
+    - "how gains from selling units are taxed"
+  overview:
+    - "Overview and investment objective of the fund"
+    - "fund house, category and plan"
+    - "what the scheme aims to achieve"
+  underlying_etf:
+    - "Underlying fund the scheme invests in"
+    - "which ETF the fund of fund holds"
+  statement_download:
+    - "How to download a statement or report"
+    - "steps to generate a consolidated account statement (CAS)"
+    - "get capital gains or ELSS tax report"
+
+# Attributes the corpus never holds (chunking strategy, "Never chunked"). The phrase is removed
+# before routing, so "NAV and exit load of X" still answers the exit load, while a question that
+# is only about one of these ("CEO of HDFC Mutual Fund") is not covered. Whole words; grow this
+# list from evaluation misses, not from guesses.
+unsupported_terms:
+  - nav
+  - net asset value
+  - aum
+  - assets under management
+  - fund size
+  - cagr
+  - isin
+  - ceo
+  - auditor
+  - auditors
+  - portfolio turnover ratio
+  - portfolio turnover
+  - turnover ratio
+  - top holdings
+  - holdings
+  - past performance
+  - peer comparison
+
+# A scheme or AMC the registry does not cover. A question naming one is "not covered":
+# it must never be answered with the nearest HDFC chunk. Matched on whole words.
+unknown_scheme_terms:
+  - sbi
+  - icici
+  - axis
+  - nippon
+  - kotak
+  - uti
+  - tata
+  - dsp
+  - mirae
+  - franklin
+  - motilal
+  - quant
+  - invesco
+  - parag parikh
+  - aditya birla
+  - flexi cap
+  - multi cap
+  - bluechip
+  - blue chip
+  - balanced advantage
+  - index fund
+  - liquid fund
+  - debt fund
+  - nifty 50 index
