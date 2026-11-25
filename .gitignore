@@ -18,6 +18,8 @@ env/
 
 # Data & corpus (large files, not for VCS)
 data/corpus/
+data/chroma_demo/
+data/embeddings_dump.json
 data/reviews/*.json
 data/reviews/*.jsonl
 # Raw Groww pages from the source spike (task 1.0); third-party content
@@ -26,6 +28,7 @@ logs/
 
 # Vector store
 chroma_db/
+.model_cache/
 *.db
 *.sqlite
 *.sqlite3

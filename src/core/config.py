@@ -31,11 +31,17 @@ class Settings(BaseSettings):
     openai_api_key: str = Field(default="", description="OpenAI API key (fallback)")
     # Pinned 2026-11-21 from the Gemini API models/deprecations pages; confirm with a live call.
     llm_model: str = Field(default="gemini-3.6-flash", description="Gemini chat model")
-    embedding_model: str = Field(default="gemini-embedding-2", description="Gemini embedding model")
-    # Changing the model or dimension requires re-embedding the whole corpus.
-    embedding_dimensions: int = Field(default=768)
     openai_llm_model: str = Field(default="gpt-4o-mini", description="OpenAI fallback chat model")
-    openai_embedding_model: str = Field(default="text-embedding-3-small")
+
+    # ── Embeddings (local BGE via FastEmbed; arch ADR-11) ─────────────────
+    # Changing the model, revision or dimension requires re-embedding into a fresh collection.
+    embedding_model: str = Field(default="BAAI/bge-base-en-v1.5")
+    # Snapshot commit of the files FastEmbed loads (spike 2026-11-24, Docs/embedding-spike.md).
+    embedding_model_revision: str = Field(default="199291fdd1aa89faf9c20b722dc72ad5e17aa0d0")
+    embedding_dimensions: int = Field(default=768)
+    embedding_cache_dir: str = Field(default="./.model_cache")
+    # True on a deployed host: never download on a user's request (arch §11.4).
+    embedding_local_files_only: bool = Field(default=False)
 
     # ── Security ──────────────────────────────────────────────────────────
     hash_secret: str = Field(

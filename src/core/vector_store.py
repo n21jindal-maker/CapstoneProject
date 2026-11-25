@@ -34,6 +34,15 @@ from src.core.logging import get_logger
 log = get_logger(__name__)
 
 
+class EmbeddingModelMismatch(RuntimeError):  # noqa: N818
+    """The collection holds vectors from a different model (``embedding_model_mismatch``)."""
+
+    code = "embedding_model_mismatch"
+
+
+_GUARD_KEYS = ("embedding_model", "embedding_revision", "embedding_dimension")
+
+
 @dataclass(frozen=True)
 class Chunk:
     chunk_id: str
@@ -63,6 +72,23 @@ class VectorStore:
         self._collection_name = collection_name or settings.chroma_collection_name
         self._client: Any = None
         self._collection: Collection | None = None
+        self._guard: dict[str, Any] | None = None
+
+    def bind_model(self, model: str, revision: str, dimension: int) -> None:
+        """
+        Model guard (arch §6.1): record which embedding model this collection holds.
+
+        Call before the first use.  A new (or still-empty) collection is stamped with the
+        model; an existing collection made by a different model raises
+        ``EmbeddingModelMismatch``, because vectors from different models are not comparable.
+        """
+        self._guard = {
+            "embedding_model": model,
+            "embedding_revision": revision,
+            "embedding_dimension": dimension,
+        }
+        self._collection = None  # re-resolve under the guard
+        _ = self.collection
 
     @classmethod
     def in_memory(cls, collection_name: str = "test_corpus") -> VectorStore:
@@ -81,13 +107,32 @@ class VectorStore:
                 self._client = chromadb.PersistentClient(
                     path=self._persist_dir or settings.chroma_persist_dir
                 )
-            self._collection = self._client.get_or_create_collection(
-                name=self._collection_name,
-                embedding_function=None,
-                metadata={"hnsw:space": "cosine"},
-            )
+            self._collection = self._open_collection()
             log.info("vector_store_ready", collection=self._collection_name)
         return self._collection
+
+    def _open_collection(self) -> Collection:
+        metadata: dict[str, Any] = {"hnsw:space": "cosine", **(self._guard or {})}
+        collection = self._client.get_or_create_collection(
+            name=self._collection_name, embedding_function=None, metadata=metadata
+        )
+        if self._guard is None:
+            return collection
+        existing = collection.metadata or {}
+        if all(existing.get(k) == v for k, v in self._guard.items()):
+            return collection
+        if collection.count() == 0:
+            # Empty (e.g. made before the guard existed): safe to recreate under the guard.
+            self._client.delete_collection(self._collection_name)
+            return self._client.create_collection(
+                name=self._collection_name, embedding_function=None, metadata=metadata
+            )
+        found = {k: existing.get(k) for k in _GUARD_KEYS}
+        log.error("embedding_model_mismatch", expected=self._guard, found=found)
+        raise EmbeddingModelMismatch(
+            f"collection {self._collection_name!r} was built with {found}, "
+            f"configured model is {self._guard}; re-embed into a fresh collection"
+        )
 
     def count(self) -> int:
         return self.collection.count()

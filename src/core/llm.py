@@ -1,7 +1,7 @@
 """
 llm.py — LLM client wrapper with retry and rate-limit handling.
 
-Supports Gemini (default) with an OpenAI fallback.  The active provider is
+Chat generation only. Supports Gemini (default) with an OpenAI fallback.  The active provider is
 determined by which API key is configured in settings.
 
 Usage
@@ -17,15 +17,14 @@ Usage
         system_prompt="You are a facts-only assistant for mutual fund queries.",
     )
 
-    # Embedding
-    vector = await llm_client.embed("expense ratio")
+
+Embeddings are not here: they run locally through ``src.core.embedder``.
 """
 
 from __future__ import annotations
 
 import hashlib
 import time
-from typing import Literal
 
 from tenacity import (
     retry,
@@ -52,8 +51,6 @@ try:
     _GEMINI_AVAILABLE = True
 except ImportError:
     pass
-
-EmbedKind = Literal["document", "query"]
 
 try:
     from openai import AsyncOpenAI  # type: ignore[import-untyped]
@@ -135,7 +132,6 @@ class _GeminiProvider:
             raise ImportError("google-genai is not installed.")
         self._client = genai.Client(api_key=settings.gemini_api_key)
         self._model_name = settings.llm_model
-        self._embed_model = settings.embedding_model
         log.info("llm_provider_init", provider="gemini", model=self._model_name)
 
     @_retry
@@ -164,20 +160,6 @@ class _GeminiProvider:
             completion_tokens=(usage.candidates_token_count or 0) if usage else 0,
             latency_ms=int((time.perf_counter() - t0) * 1000),
         )
-
-    @_retry
-    async def embed(self, text: str, kind: EmbedKind = "document") -> list[float]:
-        # gemini-embedding-2 ignores task_type; the task goes into the text instead.
-        if kind == "query":
-            text = f"task: search result | query: {text}"
-        result = await self._client.aio.models.embed_content(
-            model=self._embed_model,
-            contents=text,
-            config=genai_types.EmbedContentConfig(
-                output_dimensionality=settings.embedding_dimensions
-            ),
-        )
-        return list(result.embeddings[0].values)
 
 
 # ── OpenAI provider ───────────────────────────────────────────────────────────
@@ -222,15 +204,6 @@ class _OpenAIProvider:
             latency_ms=latency_ms,
         )
 
-    @_retry
-    async def embed(self, text: str, kind: EmbedKind = "document") -> list[float]:
-        response = await self._client.embeddings.create(
-            model=settings.openai_embedding_model,
-            input=text,
-            dimensions=settings.embedding_dimensions,
-        )
-        return response.data[0].embedding
-
 
 # ── Mock provider (for tests) ─────────────────────────────────────────────────
 
@@ -255,14 +228,6 @@ class _MockProvider:
             model="mock",
             latency_ms=1,
         )
-
-    async def embed(self, text: str, kind: EmbedKind = "document") -> list[float]:
-        h = int(hashlib.md5(text.encode()).hexdigest(), 16)
-        import math
-
-        vec = [math.sin(h + i) for i in range(settings.embedding_dimensions)]
-        norm = math.sqrt(sum(x * x for x in vec))
-        return [x / norm for x in vec]
 
 
 # ── Client factory ────────────────────────────────────────────────────────────
@@ -309,10 +274,6 @@ class LLMClient:
             temperature=temperature,
             max_tokens=max_tokens,
         )
-
-    async def embed(self, text: str, kind: EmbedKind = "document") -> list[float]:
-        """Embed *text*; use ``kind="query"`` for search queries, "document" for corpus chunks."""
-        return await self._provider.embed(text, kind=kind)
 
     def use_mock(self) -> None:
         """Switch to the mock provider — useful in tests."""

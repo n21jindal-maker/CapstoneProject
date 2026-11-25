@@ -89,7 +89,7 @@ uv pip compile pyproject.toml --extra dev --universal --python-version 3.12 -o r
 copy .env.example .env
 # Edit .env with GEMINI_API_KEY, HASH_SECRET, Google credentials, Doc ID, etc.
 
-# Confirm the LLM and embedding models answer
+# Confirm the LLM answers and the local BGE embedding model loads (first run downloads ~210 MB)
 python scripts/llm_smoke.py
 ```
 

@@ -22,10 +22,6 @@ class _FakeModels:
             usage_metadata=SimpleNamespace(prompt_token_count=7, candidates_token_count=3),
         )
 
-    async def embed_content(self, **kwargs):
-        self.calls.append(("embed", kwargs))
-        return SimpleNamespace(embeddings=[SimpleNamespace(values=[0.1, 0.2])])
-
 
 @pytest.fixture
 def gemini(monkeypatch):
@@ -43,22 +39,6 @@ async def test_generate_passes_model_and_system_prompt(gemini):
     assert kwargs["model"] == settings.llm_model
     assert kwargs["config"].system_instruction == "facts only"
     assert (resp.text, resp.prompt_tokens, resp.completion_tokens) == ("answer", 7, 3)
-
-
-async def test_query_embedding_carries_task_prefix_and_dimension(gemini):
-    provider, models = gemini
-    await provider.embed("exit load", kind="query")
-    _, kwargs = models.calls[0]
-    assert kwargs["contents"].startswith("task: search result | query: ")
-    assert kwargs["config"].output_dimensionality == settings.embedding_dimensions
-
-
-async def test_document_embedding_is_unprefixed(gemini):
-    provider, models = gemini
-    vec = await provider.embed("Exit load: 1%")
-    _, kwargs = models.calls[0]
-    assert kwargs["contents"] == "Exit load: 1%"
-    assert vec == [0.1, 0.2]
 
 
 @pytest.mark.parametrize(

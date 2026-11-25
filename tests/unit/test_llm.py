@@ -21,18 +21,9 @@ class TestLLMClient:
         r2 = await mock_llm.generate("test prompt")
         assert r1.text == r2.text
 
-    async def test_mock_embed_returns_vector(self, mock_llm) -> None:
-        vec = await mock_llm.embed("expense ratio")
-        assert isinstance(vec, list)
-        assert len(vec) == 768
-        assert all(isinstance(x, float) for x in vec)
-
-    async def test_mock_embed_is_normalized(self, mock_llm) -> None:
-        import math
-
-        vec = await mock_llm.embed("some text")
-        norm = math.sqrt(sum(x * x for x in vec))
-        assert abs(norm - 1.0) < 1e-6
+    async def test_llm_client_has_no_embedding_path(self, mock_llm) -> None:
+        # Embeddings live in src.core.embedder (ADR-11), never behind the chat client.
+        assert not hasattr(mock_llm, "embed")
 
     async def test_different_prompts_differ(self, mock_llm) -> None:
         r1 = await mock_llm.generate("prompt A")
