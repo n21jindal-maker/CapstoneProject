@@ -146,15 +146,15 @@ None (this is the foundation).
 | 1.4 | **Diff-based re-embedding** | On subsequent runs, compare `content_hash` of each chunk against the stored version. Re-embed only changed or added chunks; delete chunk IDs that disappeared. Update `fetched_on` on **every** successful confirmation, including unchanged chunks (arch §6.1). | Diff logic in `embedder` — **Done 2026-11-25:** `diff_chunks` + `sync_scheme` in `src/ingestion/embedding.py`; `VectorStore.update_metadata` / `delete_ids`; embeds before any write, so a failure leaves the scheme untouched (edge-cases 1.4, 1.9); 15 tests |
 | 1.5 | **Ingestion orchestrator** | Wire fetcher → parser → chunker → embedder. Read from the source registry. Take the ingestion run lock (0.16). Apply the failure-mode table (arch §6.1): fail loudly on the first run if any scheme yields zero data. Embed a scheme's chunks fully before upserting (atomic per scheme). Log sources fetched, changed and failed into `PIPELINE_RUN.summary`. | `ingestion_pipeline` module — **Done 2026-11-25:** `src/ingestion/pipeline.py` (`run_ingestion`): run lock, registry → SQL sync, model guard before fetching, per-source fetch → chunk → `sync_scheme`, failure-mode table (first run `failed`; later runs keep previous chunks + warning ALERT, `succeeded_with_failures`), `topic_missing` alerts, summary in `PIPELINE_RUN.summary`; 13 tests |
 | 1.6 | **Fetch-failure resilience** | On fetch or parse failure for a source on a later run, keep previous chunks live with their old `fetched_on` date. Log the failure and raise an `ALERT`. | Fallback logic + tests — **Done 2026-11-25:** core path landed in 1.5; 1.6 adds protection for a partial parse (a whole section vanishing keeps its chunk with the old `fetched_on` and raises `ingestion_section_lost`; only chunks of sections still on the page are deleted), per-source error isolation (`ingestion_source_error`), and 11 tests for edge-cases 1.1, 1.2, 1.3, 1.6, C.4 |
-| 1.7 | **RAG retrieval module** | Embed the query through the embedder's **query** path (BGE instruction prefix; arch §6.1), search the vector store, return top-k chunks with scores. Apply a **retrieval-score threshold** (calibrated in 1.14) below which the answer is "not covered". Filter by scheme when the question names one (aliases from registry scheme names). | `retriever` module |
+| 1.7 | **RAG retrieval module** | Embed the query through the embedder's **query** path (BGE instruction prefix; arch §6.1), search the vector store, return top-k chunks with scores. **Do not ship plain nearest-neighbour search.** Follow the [retrieval strategy](#retrieval-strategy-task-17): resolve the scheme (aliases), route the question to a `section_key` with the embedding topic router, then rank only the matching chunks. Help articles are always eligible, whatever scheme is named. A question the router cannot place (similarity below `τ_topic`, calibrated in 1.14) is "not covered". There is no unfiltered fallback. | `retriever` module + `config/topic_descriptors.yaml` + registry `aliases`; `scripts/retrieval_experiment.py` is the evidence |
 | 1.8 | **Answer generator** | Takes retrieved chunks and generates an answer with **1 citation** (source URL + last-checked date). Returns a citation snapshot (`fetched_on`, `content_hash`) for draft storage. Below threshold: "not covered" + search terms used. Ambiguous scheme: `ambiguous_scheme` (1.15). Never falls back on model knowledge. | `answer_generator` module |
 | 1.9 | **Refusal handler** | When the question is out of scope: a polite refusal that restates the facts-only scope and gives exactly one AMFI or SEBI education link from the registry's `refusal_links`. | `refusal` module |
 | 1.10 | **Source-domain allowlist check** | Validate that every citation URL belongs to `allowed_citation_domains`. The check runs **at answer time**, not only at ingestion, so a registry change takes effect immediately (edge-case 1.14). | Validation in `answer_generator` |
 | 1.11 | **Topic coverage test** | Test retrieval and answer quality for all required topics: expense ratio, exit load, minimum SIP/lump sum, ELSS lock-in, riskometer, benchmark, fund manager, download steps. | Test suite for 10+ topics |
 | 1.12 | **Weekly ingestion scheduler** | Schedule ingestion for Monday **08:00 IST** (cron explicitly in `Asia/Kolkata`), before the 09:00 loop. Manual trigger via `POST /api/runs/ingestion`; 409 while a run holds the lock. | Scheduler config + trigger endpoint |
-| 1.13 | **Golden question set** | At least 40 labelled questions: every required topic for each relevant scheme, 10 out-of-corpus questions, 5 ambiguous (no scheme named), 5 paraphrase pairs. Each is labelled with the expected chunk or "not covered". Reused by evaluation 6.8. | `tests/golden/facts_golden.yaml` |
-| 1.14 | **Retrieval threshold calibration** | Run the golden set across thresholds and pick the value giving **100%** "not covered" on out-of-corpus questions with the highest in-corpus answer rate. Record the curve and commit the value to config. The Phase 0 default of 0.45 is a placeholder, not a calibrated value. It was never meaningful for BGE either: BGE scores are relative, and unrelated text can score above 0.5, so expect the calibrated value to sit noticeably higher. Re-calibrate whenever the embedding model changes. | Calibration report + config value |
-| 1.15 | **Scheme disambiguation** | When a topic differs by scheme and the question names none, Facts returns `ambiguous_scheme` and the reply asks which scheme (arch §8.4 rule 5). Topics that only one scheme has (e.g. ELSS lock-in) resolve automatically. | Logic + tests |
+| 1.13 | **Golden question set** | At least 40 labelled questions: every required topic for each relevant scheme, 10 out-of-corpus questions, 5 ambiguous (no scheme named), 5 paraphrase pairs. Each is labelled with the expected chunk or "not covered". Reused by evaluation 6.8. **Split it before tuning:** a *dev* half for writing topic descriptors and thresholds and a *held-out* half that is only scored, never tuned on. The 1.7 experiment showed why: a keyword router tuned on its own probes scored 97% on them and 72% on unseen questions. Seed it from the 85 probes in `scripts/retrieval_experiment.py` (keep them labelled dev/held-out as they are). | `tests/golden/facts_golden.yaml` |
+| 1.14 | **Retrieval threshold calibration** | Run the golden set across thresholds and pick the value giving **100%** "not covered" on out-of-corpus questions with the highest in-corpus answer rate. Record the curve and commit the value to config. The Phase 0 default of 0.45 is a placeholder, not a calibrated value. It was never meaningful for BGE either: BGE scores are relative, and unrelated text can score above 0.5, so expect the calibrated value to sit noticeably higher. Re-calibrate whenever the embedding model changes. **Calibrate `τ_topic` (the topic router's similarity floor), not the raw chunk score.** On the real corpus the raw top-1 chunk score does not separate the two classes (in-corpus minimum 0.65 and median about 0.75; not-covered questions reach 0.77; only 22–53% of correct answers score above the best not-covered question), so a score threshold that rejects 100% of out-of-corpus questions would reject about half of the valid ones. The 1.7 experiment found `τ_topic` ≈ 0.55 (usable range 0.50–0.60) on the 85 probes; the real value comes from the golden set. The raw chunk score keeps only a low sanity floor. | Calibration report + config values (`τ_topic`, chunk-score floor) |
+| 1.15 | **Scheme disambiguation** | When a topic differs by scheme and the question names none, Facts returns `ambiguous_scheme` and the reply asks which scheme (arch §8.4 rule 5). Topics that only one scheme has (e.g. ELSS lock-in) resolve automatically. Detection comes from the retrieval strategy: the routed topic varies by scheme, no scheme is named, and the candidates span more than one scheme. Plain dense search never detects this (0 of 8 ambiguous probes); the topic router caught 8 of 8 with no similarity floor and 7 of 8 at `τ_topic` = 0.55. | Logic + tests |
 | 1.16 | **Prompt registry** | Versioned prompt files in `prompts/` with few-shot refusal examples; the prompt version is recorded on every LLM call (arch §12.1a). Started here because the answer generator is the first prompt. | `prompts/` + loader |
 
 ### Chunking Strategy (task 1.2)
@@ -235,6 +235,54 @@ HDFC ELSS Tax Saver Fund Direct Plan Growth — Fund managers: Amar Kalkundrikar
 - A page without `__NEXT_DATA__` produces `ingestion_parse_empty`.
 - `chunk_id` and `content_hash` are identical across two parses, and a change to `as_of` alone leaves `content_hash` unchanged.
 
+### Retrieval Strategy (task 1.7)
+
+Derived from the real corpus (47 chunks in `chroma_db/`, ingested 2026-11-25) and 85 labelled probe questions: a 53-question *tuning* set and a 32-question *held-out* set written after the routing rules. Reproduce with `python scripts/retrieval_experiment.py`. Top-1 means the first chunk returned is a correct one.
+
+**What the data shows.** All 47 chunks are one short fact each (60–290 characters) and each begins with the same long scheme name. In a vector search the scheme name therefore outweighs the section name: a question naming HDFC Large Cap scores about 0.73–0.80 against most Large Cap chunks whatever section it asks about, and the right section wins only narrowly (0.798 against 0.741 for the Mid Cap chunk for "What's the expense ratio of HDFC large cap mutual fund?"). Dense search alone gets the paraphrases wrong: "TER" returns the riskometer chunk, "annual fee" returns the minimum-lumpsum chunk, and "the least I can invest monthly" ranks the lumpsum chunk first.
+
+| Strategy | In-corpus top-1, tuning | In-corpus top-1, held-out | Ambiguous questions caught | Verdict |
+|---|---|---|---|---|
+| S0 dense search only | 86% | 83% | 0 of 8 | Baseline. Wrong on paraphrases, cannot say "not covered" or "which scheme?" |
+| S1 dense + scheme filter (task 1.7 as first written) | 83% | 78% | 0 of 8 | Not enough. It also **dropped a help article** when the question mentioned a scheme ("ELSS tax statement" filtered to `hdfc-elss`), so help articles must bypass the scheme filter |
+| S3 hybrid BM25 + dense (RRF) | 75% | 67% | 0 of 8 | **Rejected.** Worse than dense: on 60–290 character chunks, BM25 rewards the shared scheme-name tokens |
+| S4 re-embed chunks without the scheme-name prefix | 81% | 89% | 0 of 8 | **Not adopted.** Mixed (−5 and +6 points) and it would change ingestion. Routing makes the prefix mostly irrelevant. Revisit only if 1.13 shows scheme-name dominance after routing |
+| S2 keyword/synonym topic router | **97%** | **72%** | 5 of 5, 2 of 3 | **Rejected as the primary router: it overfit.** Perfect on the questions it was written against, wrong on unseen wording ("exit charges" routed to `expense_ratio` on the word "charges"; "who runs", "cost to hold", "built on" matched nothing) |
+| **S7 embedding topic router** (query vs short section descriptors) | **94%** | **89%** | **5 of 5, 3 of 3** | **Adopted.** It handles paraphrases without a synonym list. On its own it picks the right section for 52 of 54 in-scope questions across both sets |
+
+**Strategy to build in 1.7** (retrieval is a pipeline, not a single search):
+
+1. **Resolve the scheme.** Aliases come from the registry `scheme_name` (drop "Fund / Direct / Plan / Growth" and the AMC name) plus an optional `aliases:` list per source (for example "tax saver", "gold fund"). Several schemes can be named. A scheme or AMC name that matches nothing in the registry ("SBI Bluechip", "Flexi Cap") returns "not covered", never the nearest HDFC chunk.
+2. **Route the topic.** Embed the question (scheme words stripped) through the query path and compare it with short descriptors of each `section_key`, 2–3 phrases per section in `config/topic_descriptors.yaml`. The descriptors are embedded once at start-up with the passage path, under the same model guard as the corpus. The best section wins if its similarity is at least `τ_topic`. Abbreviations ("TER") and help-article phrasing ("ELSS report", "CAS") belong in the descriptors. Where a question fits two sections about equally ("minimum investment" is SIP or lumpsum), both are candidates. Validate that rule in 1.13.
+3. **Build the candidate set** from chunks whose `section_key` is the routed topic and whose scheme was named. Help articles are always eligible. An empty set means the scheme lacks that topic (for example the Gold FoF has no `minimum_sip`; this is the `topic_missing` case) and the answer is "not covered".
+4. **Rank only the candidates** by dense similarity and return the top-k with scores.
+5. **Ambiguity.** If the topic differs by scheme, none is named, and the candidates span several schemes, return `ambiguous_scheme` (task 1.15). Topics that exist for one scheme (`elss_lock_in`, `underlying_etf`) and help-article topics resolve without a scheme.
+6. **No unfiltered fallback.** If the router is below `τ_topic`, the answer is "not covered" plus the search terms. The experiment's fallback on plain dense search answered "what is the weather in Mumbai?" with the riskometer chunk.
+7. **Backstop in the answer generator (1.8).** A topic can be in scope while the attribute asked for is not (the probe "portfolio turnover ratio of HDFC Large Cap" routes to `expense_ratio`). The generator must answer "not covered" when the retrieved chunk does not contain the answer, and a test must cover it. An optional `unsupported_terms` list in config (NAV, AUM, returns, CAGR, holdings, ISIN, fund size) can reject the common ones early with clearer search terms; grow it from evaluation misses, not from guesses.
+
+**Results with the adopted design** (S7, `τ_topic` = 0.55):
+
+| | Tuning set | Held-out set |
+|---|---|---|
+| In-scope questions answered with the right chunk first | 34 of 36 | 16 of 18 |
+| Ambiguous questions caught | 5 of 5 | 2 of 3 |
+| Not-covered questions rejected | 11 of 12 | 9 of 11 |
+
+- The remaining misses: "TER" and "cost to hold per year" and help questions with no scheme ("steps to download ELSS report") fall just under `τ_topic` because the descriptors lack those phrasings. This is descriptor work for 1.7 and 1.13, scored on the held-out half.
+- The two held-out not-covered misses are "portfolio turnover ratio" (backstop 7) and "is HDFC Large Cap a good investment?", which is advice and belongs to the Compliance Agent in Phase 3.
+- Raising `τ_topic` to 0.60–0.65 rejects everything out of scope but loses valid answers (held-out in-scope correct falls from 16 to 15 to 13 of 18), so the threshold is a trade-off and is set in 1.14.
+
+**Caveats.** The probe set is small: one held-out question is about three percentage points. It was written by the same author as the router, and its unknown-AMC list was written before the held-out set, so "Axis Bluechip" was not a clean test. The golden set (1.13) is the real arbiter. Every number is specific to BGE `bge-base-en-v1.5` and must be re-measured if the model changes. Chunk text, ingestion and the vector store need **no change** for this strategy.
+
+**Tests for 1.7:**
+- Scheme resolution: alias variants, several schemes in one question, an unknown scheme or AMC, and no scheme.
+- Help articles stay eligible when a scheme is named.
+- Topic routing: every `section_key` for at least two phrasings, plus abbreviations; below `τ_topic` is "not covered"; a topic missing for the named scheme is "not covered".
+- Ambiguity: scheme-varying topic with no scheme is `ambiguous_scheme`; single-scheme topics resolve.
+- The query instruction is applied to queries and not to descriptors (reuses the 1.3 fake embedder).
+- Scores returned are cosine similarities in [0, 1] and results are ordered best first.
+- A regression run of `scripts/retrieval_experiment.py`'s held-out set stays at or above the recorded numbers.
+
 ### Acceptance Criteria
 
 - [ ] All 5 scheme pages are fetched, parsed, chunked, and embedded successfully.
@@ -246,7 +294,8 @@ HDFC ELSS Tax Saver Fund Direct Plan Growth — Fund managers: Amar Kalkundrikar
 - [ ] A concurrent ingestion trigger returns 409.
 - [ ] RAG answers for all 10+ required topics return a correct answer with 1 citation.
 - [ ] Golden set: ≥95% of in-corpus questions cite the expected chunk; **100%** of out-of-corpus questions return "not covered" + search terms. Never model fallback.
-- [ ] The calibrated threshold and its calibration curve are recorded.
+- [ ] The calibrated thresholds (`τ_topic`, chunk-score floor) and their calibration curves are recorded.
+- [ ] Retrieval follows the layered strategy (scheme resolution, topic routing, candidate ranking) and beats plain dense search on the held-out half of the golden set; no unfiltered fallback exists.
 - [ ] Refusals are polite and include exactly one AMFI/SEBI link.
 - [ ] Citation URLs are all in the allowlist.
 - [ ] Diff-based re-embedding skips unchanged chunks.
@@ -790,6 +839,12 @@ Maps each requirement in [problemStatement.md](problemStatement.md) to the tasks
 ---
 
 ## 14. Revision Log
+
+**Revision 2.5 — 2026-11-25**
+
+- **Phase 1 retrieval strategy**, from the ingested corpus and 85 labelled probes (`scripts/retrieval_experiment.py`): plain dense search is not enough (paraphrases, no "not covered", no ambiguity detection), BM25 hybrid is worse, a keyword router overfits (97% tuning, 72% held-out). The adopted design is scheme resolution, an embedding topic router, then ranking within the candidate chunks.
+  - 1.7 rewritten to that design; new section "Retrieval Strategy (task 1.7)" with the comparison, the pipeline and its tests.
+  - 1.13 requires a dev/held-out split; 1.14 calibrates `τ_topic` because the raw chunk score does not separate out-of-corpus questions; 1.15 takes ambiguity detection from the router; one new acceptance criterion.
 
 **Revision 2.4 — 2026-11-24**
 
