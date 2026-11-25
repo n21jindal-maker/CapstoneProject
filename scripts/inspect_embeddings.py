@@ -10,7 +10,8 @@ and prints them, dumps every full vector to JSON, and runs a few sample queries.
 
     python scripts/inspect_embeddings.py                 # summary + first 8 values per chunk
     python scripts/inspect_embeddings.py --values 768    # print whole vectors
-    python scripts/inspect_embeddings.py --persist-dir ./chroma_db --collection groww_corpus
+    python scripts/inspect_embeddings.py --read-only --persist-dir ./chroma_db --collection groww_corpus
+        # print what is already stored (the real corpus); builds and writes nothing
 """
 
 from __future__ import annotations
@@ -80,16 +81,19 @@ async def main() -> int:
     ap.add_argument("--persist-dir", default=str(ROOT / "data" / "chroma_demo"))
     ap.add_argument("--collection", default="demo_corpus")
     ap.add_argument("--values", type=int, default=8, help="vector values to print per chunk")
+    ap.add_argument(
+        "--read-only", action="store_true", help="only read the collection; never build or write"
+    )
     ap.add_argument("--dump", default=str(ROOT / "data" / "embeddings_dump.json"))
     args = ap.parse_args()
 
-    registry = SourceRegistry(path=ROOT / "config" / "source_registry.yaml")
-    chunks = build_chunks(registry)
-    print(f"Built {len(chunks)} chunks. Loading BGE model and embedding (about 15 s)...")
-
     embedder = get_embedder()
     store = VectorStore(persist_dir=args.persist_dir, collection_name=args.collection)
-    await embed_and_store(chunks, embedder, store)
+    if not args.read_only:
+        registry = SourceRegistry(path=ROOT / "config" / "source_registry.yaml")
+        chunks = build_chunks(registry)
+        print(f"Built {len(chunks)} chunks. Loading BGE model and embedding (about 15 s)...")
+        await embed_and_store(chunks, embedder, store)
 
     # Read everything back out of Chroma, exactly as stored.
     col = store.collection
