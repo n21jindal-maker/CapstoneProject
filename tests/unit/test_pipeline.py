@@ -226,6 +226,137 @@ class TestLaterRuns:
         assert len(store.get_hashes("hdfc-small-cap")) == 9
 
 
+class TestFetchFailureResilience:
+    """Task 1.6: edge-cases 1.1, 1.2, 1.3, 1.6, C.4."""
+
+    @pytest.mark.parametrize(
+        "reason",
+        [
+            FetchFailureReason.HTTP_ERROR,
+            FetchFailureReason.NON_HTML,
+            FetchFailureReason.REDIRECT_LOOP,
+            FetchFailureReason.ROBOTS_UNREACHABLE,
+        ],
+    )
+    async def test_any_fetch_failure_keeps_previous_chunks(
+        self, db_session, fetcher, embedder, store, clock, reason
+    ):
+        await _run(db_session, fetcher, embedder, store, clock)
+        snapshot = store.collection.get(ids=list(store.get_hashes("hdfc-elss")))
+        fetcher.overrides["hdfc-elss"] = reason
+        clock.advance(timedelta(days=7))
+        result = await _run(db_session, fetcher, embedder, store, clock)
+
+        assert result.status == "succeeded_with_failures"
+        assert store.collection.get(ids=snapshot["ids"]) == snapshot  # untouched, old fetched_on
+        query = select(CorpusChunk).where(CorpusChunk.scheme_id == "hdfc-elss")
+        rows = (await db_session.execute(query)).scalars()
+        assert {r.fetched_on.isoformat() for r in rows} == {"2026-11-24"}
+
+    async def test_failed_sources_do_not_stop_the_others(
+        self, db_session, fetcher, embedder, store, clock
+    ):
+        """Edge-case 1.1: the other schemes (and help pages) still ingest."""
+        await _run(db_session, fetcher, embedder, store, clock)
+        fetcher.overrides["hdfc-large-cap"] = FetchFailureReason.HTTP_ERROR
+        fetcher.overrides["hdfc-mid-cap"] = None
+        clock.advance(timedelta(days=7))
+        result = await _run(db_session, fetcher, embedder, store, clock)
+        assert {f["scheme_id"] for f in result.summary["sources_failed"]} == {
+            "hdfc-large-cap",
+            "hdfc-mid-cap",
+        }
+        assert len(result.summary["sources_unchanged"]) == 5
+
+    async def test_all_sources_failing_on_first_run_is_loud(
+        self, db_session, fetcher, embedder, store, clock
+    ):
+        """Edge-case 1.2: never produce a silently empty corpus."""
+        for s in REGISTRY.active_sources():
+            fetcher.overrides[s.scheme_id] = FetchFailureReason.NETWORK_ERROR
+        result = await _run(db_session, fetcher, embedder, store, clock)
+        assert result.status == "failed" and store.count() == 0
+        errors = [a for a in await _alerts(db_session) if a.severity == "error"]
+        assert len(errors) == 7
+
+    async def test_fetch_failure_and_parse_empty_have_distinct_signatures(
+        self, db_session, fetcher, embedder, store, clock
+    ):
+        """Edge-cases 1.3/1.6, C.4: separate codes, never merged."""
+        await _run(db_session, fetcher, embedder, store, clock)
+        fetcher.overrides["hdfc-large-cap"] = FetchFailureReason.NON_HTML
+        fetcher.overrides["hdfc-mid-cap"] = None
+        clock.advance(timedelta(days=7))
+        result = await _run(db_session, fetcher, embedder, store, clock)
+        codes = {f["scheme_id"]: f["code"] for f in result.summary["sources_failed"]}
+        assert codes == {
+            "hdfc-large-cap": "ingestion_fetch_failed",
+            "hdfc-mid-cap": "ingestion_parse_empty",
+        }
+
+    async def test_each_failure_raises_an_alert_linked_to_the_run(
+        self, db_session, fetcher, embedder, store, clock
+    ):
+        await _run(db_session, fetcher, embedder, store, clock)
+        fetcher.overrides["hdfc-small-cap"] = FetchFailureReason.TIMEOUT
+        clock.advance(timedelta(days=7))
+        result = await _run(db_session, fetcher, embedder, store, clock)
+        alert = next(a for a in await _alerts(db_session) if a.code == "ingestion_fetch_failed")
+        assert alert.run_id == result.run_id and "hdfc-small-cap" in alert.message
+        assert "previous chunks kept" in alert.message
+
+    async def test_recovery_refreshes_fetched_on_again(
+        self, db_session, fetcher, embedder, store, clock
+    ):
+        await _run(db_session, fetcher, embedder, store, clock)
+        fetcher.overrides["hdfc-mid-cap"] = FetchFailureReason.TIMEOUT
+        clock.advance(timedelta(days=7))
+        await _run(db_session, fetcher, embedder, store, clock)
+        del fetcher.overrides["hdfc-mid-cap"]
+        clock.advance(timedelta(days=7))
+        result = await _run(db_session, fetcher, embedder, store, clock)
+        assert result.status == "succeeded"
+        metas = store.collection.get(ids=list(store.get_hashes("hdfc-mid-cap")))["metadatas"]
+        assert {m["fetched_on"] for m in metas} == {"2026-12-08"}
+
+    async def test_partial_parse_keeps_vanished_sections_and_alerts(
+        self, db_session, fetcher, embedder, store, clock
+    ):
+        """Edge-case 1.3: a layout change drops a section; its chunk must survive, with an alert."""
+        await _run(db_session, fetcher, embedder, store, clock)
+        page = _drop_keys(_data("hdfc-large-cap"), "benchmark_name", "benchmark")
+        fetcher.overrides["hdfc-large-cap"] = page
+        clock.advance(timedelta(days=7))
+        result = await _run(db_session, fetcher, embedder, store, clock)
+
+        assert result.summary["sections_lost"] == {"hdfc-large-cap": ["benchmark"]}
+        assert result.status == "succeeded_with_failures"
+        assert store.count() == 47  # nothing deleted
+        where = {"$and": [{"scheme_id": "hdfc-large-cap"}, {"section_key": "benchmark"}]}
+        kept = store.collection.get(where=where)
+        assert kept["metadatas"][0]["fetched_on"] == "2026-11-24"  # old date, not refreshed
+        lost = [a for a in await _alerts(db_session) if a.code == "ingestion_section_lost"]
+        assert len(lost) == 1 and "benchmark" in lost[0].message
+
+    async def test_unexpected_error_in_one_source_does_not_stop_the_run(
+        self, db_session, fetcher, embedder, store, clock, monkeypatch
+    ):
+        from src.ingestion import pipeline
+
+        real = pipeline.chunk_source
+
+        def flaky(source, page, **kw):
+            if source.scheme_id == "hdfc-mid-cap":
+                raise RuntimeError("parser bug")
+            return real(source, page, **kw)
+
+        monkeypatch.setattr(pipeline, "chunk_source", flaky)
+        result = await _run(db_session, fetcher, embedder, store, clock)
+        assert result.status == "failed"  # first run: loud
+        assert store.count() == 47 - 9  # every other source was still ingested
+        assert any(a.code == "ingestion_source_error" for a in await _alerts(db_session))
+
+
 class TestFatalConditions:
     async def test_embedding_model_down_fails_run_and_stops(
         self, db_session, fetcher, store, clock
@@ -301,4 +432,26 @@ def _patch_exit_load(data: dict) -> dict:
 
     walk(data)
     assert changed["done"], "fixture has no exit_load string to patch"
+    return data
+
+
+def _drop_keys(data: dict, *keys: str) -> dict:
+    """Remove every occurrence of *keys* from the page record (simulates a layout change)."""
+    data = copy.deepcopy(data)
+    hits = {"n": 0}
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key in keys:
+                if key in node:
+                    del node[key]
+                    hits["n"] += 1
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(data)
+    assert hits["n"], f"fixture has none of {keys!r}"
     return data

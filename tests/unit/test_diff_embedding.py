@@ -125,12 +125,24 @@ class TestSyncScheme:
         top = store.query(FakeEmbedder().embed_passages(["Expense ratio 0.85%"])[0], top_k=1)[0]
         assert top.chunk_id == "s1-expense_ratio"
 
-    async def test_chunks_missing_from_the_page_are_deleted(self, store):
+    async def test_chunk_gone_from_a_section_that_remains_is_deleted(self, store):
+        two = [_chunk("faq", "part one"), replace(_chunk("faq", "part two"), chunk_id="s1-faq-1")]
+        await sync_scheme("s1", two, FakeEmbedder(), store)
+        diff = await sync_scheme("s1", two[:1], FakeEmbedder(), store)  # section packs smaller
+        assert diff.removed_ids == ("s1-faq-1",) and diff.lost_sections == ()
+        assert store.collection.get(ids=["s1-faq-1"])["ids"] == []
+
+    async def test_whole_section_vanishing_keeps_its_chunk_with_old_fetched_on(self, store):
+        """Edge-case 1.3: a partial parse must not silently delete facts."""
         await sync_scheme("s1", _base(), FakeEmbedder(), store)
-        diff = await sync_scheme("s1", _base()[:2], FakeEmbedder(), store)
-        assert diff.removed_ids == ("s1-benchmark",)
-        assert store.count() == 2
-        assert store.collection.get(ids=["s1-benchmark"])["ids"] == []
+        page = [replace(c, fetched_on=DAY2) for c in _base()[:2]]  # benchmark section vanished
+        diff = await sync_scheme("s1", page, FakeEmbedder(), store)
+        assert diff.lost_sections == ("benchmark",) and diff.removed_ids == ()
+        assert not diff.is_unchanged
+        kept = store.collection.get(ids=["s1-benchmark"], include=["documents", "metadatas"])
+        assert kept["documents"] == ["Benchmark NIFTY 100"]
+        assert kept["metadatas"][0]["fetched_on"] == DAY1.isoformat()  # not refreshed
+        assert store.count() == 3
 
     async def test_other_schemes_are_never_touched(self, store):
         await sync_scheme("s1", _base(), FakeEmbedder(), store)
@@ -195,11 +207,12 @@ class TestSyncScheme:
         new = [
             _chunk("exit_load", "Exit load 1%", fetched_on=DAY2),  # unchanged, refreshed
             _chunk("expense_ratio", "Expense ratio 0.85%", fetched_on=DAY2),  # changed
-        ]  # benchmark removed
+        ]  # benchmark section vanished: kept, with its old fetched_on
         await sync_scheme("s1", new, FakeEmbedder(), store, db_session)
 
         rows = {r.section_key: r for r in (await db_session.execute(select(CorpusChunk))).scalars()}
-        assert set(rows) == {"exit_load", "expense_ratio"}
+        assert set(rows) == {"exit_load", "expense_ratio", "benchmark"}
+        assert rows["benchmark"].fetched_on == DAY1
         assert rows["exit_load"].fetched_on == DAY2
         assert rows["expense_ratio"].text_preview == "Expense ratio 0.85%"
         assert rows["expense_ratio"].as_of is None

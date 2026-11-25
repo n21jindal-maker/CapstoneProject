@@ -91,6 +91,9 @@ class SchemeDiff:
     changed: tuple[Chunk, ...]
     unchanged: tuple[Chunk, ...]
     removed_ids: tuple[str, ...]
+    #: Sections stored earlier that this parse no longer produced at all (likely a layout change).
+    #: Their chunks are kept, not deleted (edge-case 1.3).
+    lost_sections: tuple[str, ...] = ()
 
     @property
     def to_embed(self) -> tuple[Chunk, ...]:
@@ -98,11 +101,22 @@ class SchemeDiff:
 
     @property
     def is_unchanged(self) -> bool:
-        return not (self.added or self.changed or self.removed_ids)
+        return not (self.added or self.changed or self.removed_ids or self.lost_sections)
 
 
-def diff_chunks(stored_hashes: dict[str, str], chunks: Sequence[Chunk]) -> SchemeDiff:
-    """Compare new chunks with ``{chunk_id: content_hash}`` from the store."""
+def diff_chunks(
+    stored_hashes: dict[str, str],
+    chunks: Sequence[Chunk],
+    stored_sections: dict[str, str] | None = None,
+) -> SchemeDiff:
+    """
+    Compare new chunks with ``{chunk_id: content_hash}`` from the store.
+
+    A stored chunk that is gone is deleted only if its *section* is still on the page (e.g. a
+    long section now packs into fewer chunks).  When a whole section vanishes (the page layout
+    probably changed, edge-case 1.3) its chunks are kept and reported in ``lost_sections``.
+    Without ``stored_sections`` every vanished chunk is deleted.
+    """
     added, changed, unchanged = [], [], []
     for chunk in chunks:
         old = stored_hashes.get(chunk.chunk_id)
@@ -113,8 +127,16 @@ def diff_chunks(stored_hashes: dict[str, str], chunks: Sequence[Chunk]) -> Schem
         else:
             unchanged.append(chunk)
     new_ids = {c.chunk_id for c in chunks}
-    removed = sorted(cid for cid in stored_hashes if cid not in new_ids)
-    return SchemeDiff(tuple(added), tuple(changed), tuple(unchanged), tuple(removed))
+    gone = sorted(cid for cid in stored_hashes if cid not in new_ids)
+    lost: set[str] = set()
+    removed = gone
+    if stored_sections is not None:
+        new_sections = {c.section_key for c in chunks}
+        lost = {stored_sections.get(cid, "") for cid in gone} - new_sections
+        removed = [cid for cid in gone if stored_sections.get(cid, "") not in lost]
+    return SchemeDiff(
+        tuple(added), tuple(changed), tuple(unchanged), tuple(removed), tuple(sorted(lost))
+    )
 
 
 async def sync_scheme(
@@ -130,7 +152,7 @@ async def sync_scheme(
     * unchanged hash  → no embedding call; ``fetched_on`` (and ``as_of``) refreshed, because the
       fetch confirmed the content (arch §6.1);
     * changed / added → embedded and upserted;
-    * gone from the page → deleted.
+    * gone from the page → deleted, unless its whole section vanished (kept, see ``lost_sections``).
 
     Every embedding happens before the first write, so an embedding failure leaves the scheme's
     previous chunks exactly as they were (edge-case 1.9).
@@ -144,7 +166,7 @@ async def sync_scheme(
 
     ident = embedder.identity
     store.bind_model(ident.model, ident.revision, ident.dimension)
-    diff = diff_chunks(store.get_hashes(scheme_id), chunks)
+    diff = diff_chunks(store.get_hashes(scheme_id), chunks, store.get_section_keys(scheme_id))
 
     vectors = embed_chunks(diff.to_embed, embedder) if diff.to_embed else []  # may raise
     store.upsert(list(diff.to_embed), vectors)
@@ -168,5 +190,6 @@ async def sync_scheme(
         changed=len(diff.changed),
         unchanged=len(diff.unchanged),
         removed=len(diff.removed_ids),
+        lost_sections=list(diff.lost_sections),
     )
     return diff

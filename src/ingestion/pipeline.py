@@ -48,6 +48,8 @@ from src.ingestion.fetcher import FetchFailure, PageFetcher
 log = get_logger(__name__)
 
 TOPIC_MISSING_CODE = "topic_missing"
+SECTION_LOST_CODE = "ingestion_section_lost"  # parsed OK, but a stored section vanished (edge 1.3)
+SOURCE_ERROR_CODE = "ingestion_source_error"  # unexpected exception while ingesting one source
 
 
 @dataclass
@@ -61,6 +63,7 @@ class SourceOutcome:
     unchanged: int = 0
     removed: int = 0
     missing_topics: list[str] = field(default_factory=list)
+    lost_sections: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -104,6 +107,7 @@ def _summarise(outcomes: list[SourceOutcome], total_sources: int) -> dict[str, A
         "chunks_changed": sum(o.changed for o in outcomes),
         "chunks_unchanged": sum(o.unchanged for o in outcomes),
         "chunks_removed": sum(o.removed for o in outcomes),
+        "sections_lost": {o.scheme_id: o.lost_sections for o in outcomes if o.lost_sections},
         "topics_missing": {o.scheme_id: o.missing_topics for o in outcomes if o.missing_topics},
     }
 
@@ -147,7 +151,7 @@ async def run_ingestion(
 
         if fatal or any(o.status == "failed" for o in outcomes):
             status = "failed"
-        elif any(o.status == "kept_previous" for o in outcomes):
+        elif any(o.status == "kept_previous" or o.lost_sections for o in outcomes):
             status = "succeeded_with_failures"
     except BaseException:
         status = "failed"
@@ -182,19 +186,33 @@ async def _ingest_source(
         )
         return SourceOutcome(sid, "kept_previous", code, detail)
 
-    fetched = await fetcher.fetch(source)
-    if isinstance(fetched, FetchFailure):
-        return await failed(fetched.code, f"{fetched.reason.value}: {fetched.detail}")
-
-    chunked = chunk_source(source, fetched)
-    if not isinstance(chunked, ChunkedSource):
-        return await failed(chunked.code, chunked.detail)
-
     try:
+        fetched = await fetcher.fetch(source)
+        if isinstance(fetched, FetchFailure):
+            return await failed(fetched.code, f"{fetched.reason.value}: {fetched.detail}")
+
+        chunked = chunk_source(source, fetched)
+        if not isinstance(chunked, ChunkedSource):
+            return await failed(chunked.code, chunked.detail)
+
         diff = await sync_scheme(sid, chunked.chunks, embedder, store, session)
     except EmbeddingUnavailable as exc:
         await raise_alert(session, "embedding_unavailable", str(exc), "error", run, clock)
         return SourceOutcome(sid, "failed", "embedding_unavailable", str(exc))
+    except Exception as exc:  # noqa: BLE001 - one broken source must not stop the others
+        log.exception(SOURCE_ERROR_CODE, category="ingestion", scheme_id=sid)
+        await session.rollback()
+        return await failed(SOURCE_ERROR_CODE, f"{type(exc).__name__}: {exc}")
+
+    for section in diff.lost_sections:
+        await raise_alert(
+            session,
+            SECTION_LOST_CODE,
+            f"{sid}: section {section!r} is no longer on the page; previous chunk kept",
+            "warning",
+            run,
+            clock,
+        )
 
     for topic in chunked.missing_topics:
         await raise_alert(
@@ -213,4 +231,5 @@ async def _ingest_source(
         unchanged=len(diff.unchanged),
         removed=len(diff.removed_ids),
         missing_topics=list(chunked.missing_topics),
+        lost_sections=list(diff.lost_sections),
     )

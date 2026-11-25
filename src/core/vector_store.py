@@ -190,6 +190,14 @@ class VectorStore:
             for cid, meta in zip(res["ids"], res["metadatas"] or [], strict=True)
         }
 
+    def get_section_keys(self, scheme_id: str) -> dict[str, str]:
+        """Return {chunk_id: section_key} for a scheme."""
+        res = self.collection.get(where={"scheme_id": scheme_id}, include=["metadatas"])
+        return {
+            cid: meta.get("section_key", "")
+            for cid, meta in zip(res["ids"], res["metadatas"] or [], strict=True)
+        }
+
     def query(
         self, embedding: list[float], top_k: int | None = None, scheme_id: str | None = None
     ) -> list[Hit]:
