@@ -58,6 +58,21 @@ class Chunk:
     source_fields: tuple[str, ...] = ()  # JSON paths the text was built from
 
 
+def _metadata(c: Chunk) -> dict[str, Any]:
+    return {
+        "scheme_id": c.scheme_id,
+        "source_url": c.source_url,
+        "document_type": c.document_type,
+        "fetched_on": c.fetched_on.isoformat(),
+        "content_hash": c.content_hash,
+        "section_key": c.section_key,
+        "chunk_index": c.chunk_index,
+        "source_fields": ",".join(c.source_fields),
+        # Chroma metadata cannot hold None, so as_of is omitted when unknown.
+        **({"as_of": c.as_of.isoformat()} if c.as_of else {}),
+    }
+
+
 @dataclass(frozen=True)
 class Hit:
     chunk_id: str
@@ -148,22 +163,24 @@ class VectorStore:
             ids=[c.chunk_id for c in chunks],
             embeddings=embeddings,
             documents=[c.text for c in chunks],
-            metadatas=[
-                {
-                    "scheme_id": c.scheme_id,
-                    "source_url": c.source_url,
-                    "document_type": c.document_type,
-                    "fetched_on": c.fetched_on.isoformat(),
-                    "content_hash": c.content_hash,
-                    "section_key": c.section_key,
-                    "chunk_index": c.chunk_index,
-                    "source_fields": ",".join(c.source_fields),
-                    # Chroma metadata cannot hold None, so as_of is omitted when unknown.
-                    **({"as_of": c.as_of.isoformat()} if c.as_of else {}),
-                }
-                for c in chunks
-            ],
+            metadatas=[_metadata(c) for c in chunks],
         )
+
+    def update_metadata(self, chunks: list[Chunk]) -> None:
+        """
+        Refresh metadata (``fetched_on``, ``as_of``, ...) of chunks already stored, without
+        touching their text or embedding.  ``as_of`` is cleared when the chunk no longer has one.
+        """
+        if not chunks:
+            return
+        self.collection.update(
+            ids=[c.chunk_id for c in chunks],
+            metadatas=[{"as_of": None, **_metadata(c)} for c in chunks],
+        )
+
+    def delete_ids(self, chunk_ids: list[str]) -> None:
+        if chunk_ids:
+            self.collection.delete(ids=chunk_ids)
 
     def get_hashes(self, scheme_id: str) -> dict[str, str]:
         """Return {chunk_id: content_hash} for a scheme (for diff-based re-embedding)."""
