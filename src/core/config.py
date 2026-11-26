@@ -31,7 +31,35 @@ class Settings(BaseSettings):
     openai_api_key: str = Field(default="", description="OpenAI API key (fallback)")
     # Pinned 2026-11-21 from the Gemini API models/deprecations pages; confirm with a live call.
     llm_model: str = Field(default="gemini-3.6-flash", description="Gemini chat model")
-    openai_llm_model: str = Field(default="gpt-4o-mini", description="OpenAI fallback chat model")
+    # Which chat provider to use. "auto" keeps the old behaviour (Gemini if its key is set, else
+    # the OpenAI-compatible one); set "openai" to use the OpenAI-compatible endpoint below.
+    llm_provider: Literal["auto", "gemini", "openai"] = Field(default="auto")
+
+    # ── OpenAI-compatible chat endpoint (task 1.8) ────────────────────────
+    # Default: openai/gpt-oss-120b served by Groq, which is where the rate limits below come from.
+    # For OpenAI itself set OPENAI_BASE_URL empty, OPENAI_LLM_MODEL=gpt-4o-mini and
+    # LLM_REASONING_EFFORT empty (gpt-4o-mini rejects reasoning_effort).
+    openai_llm_model: str = Field(default="openai/gpt-oss-120b", description="Chat model id")
+    openai_base_url: str = Field(default="https://api.groq.com/openai/v1")
+    # gpt-oss is a reasoning model: reasoning tokens count against max_tokens and the token budget.
+    llm_reasoning_effort: str = Field(default="low", description="low | medium | high, or empty")
+
+    # ── Chat-model rate limits (account limits for gpt-oss-120b; src/core/rate_limit.py) ──
+    llm_rpm: int = Field(default=30, ge=1, description="requests per minute")
+    llm_tpm: int = Field(default=8_000, ge=1, description="tokens per minute")
+    llm_rpd: int = Field(default=1_000, ge=1, description="requests per day")
+    llm_tpd: int = Field(default=200_000, ge=1, description="tokens per day")
+    # Use only this share of each limit: token counts are estimated before the call.
+    llm_limit_headroom: float = Field(default=0.9, gt=0.0, le=1.0)
+    # Longest the client will wait for a per-minute window to free before refusing the call.
+    llm_max_wait_seconds: float = Field(default=10.0, ge=0.0)
+    llm_daily_reset_timezone: str = Field(default="UTC")
+    llm_usage_file: str = Field(default="./data/llm_usage.json")
+
+    # ── Facts answer generator (task 1.8) ─────────────────────────────────
+    facts_max_completion_tokens: int = Field(default=400, ge=50, le=2000)
+    facts_timeout_seconds: float = Field(default=20.0, gt=0)  # arch §8.8 per-agent timeout
+    facts_cache_size: int = Field(default=256, ge=0)
 
     # ── Embeddings (local BGE via FastEmbed; arch ADR-11) ─────────────────
     # Changing the model, revision or dimension requires re-embedding into a fresh collection.

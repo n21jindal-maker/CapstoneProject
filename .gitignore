@@ -22,6 +22,7 @@ data/chroma_demo/
 data/embeddings_dump.json
 data/real_embeddings_dump.json
 data/chroma_view.txt
+data/llm_usage.json
 data/reviews/*.json
 data/reviews/*.jsonl
 # Raw Groww pages from the source spike (task 1.0); third-party content

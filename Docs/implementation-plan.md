@@ -147,7 +147,7 @@ None (this is the foundation).
 | 1.5 | **Ingestion orchestrator** | Wire fetcher → parser → chunker → embedder. Read from the source registry. Take the ingestion run lock (0.16). Apply the failure-mode table (arch §6.1): fail loudly on the first run if any scheme yields zero data. Embed a scheme's chunks fully before upserting (atomic per scheme). Log sources fetched, changed and failed into `PIPELINE_RUN.summary`. | `ingestion_pipeline` module — **Done 2026-11-25:** `src/ingestion/pipeline.py` (`run_ingestion`): run lock, registry → SQL sync, model guard before fetching, per-source fetch → chunk → `sync_scheme`, failure-mode table (first run `failed`; later runs keep previous chunks + warning ALERT, `succeeded_with_failures`), `topic_missing` alerts, summary in `PIPELINE_RUN.summary`; 13 tests |
 | 1.6 | **Fetch-failure resilience** | On fetch or parse failure for a source on a later run, keep previous chunks live with their old `fetched_on` date. Log the failure and raise an `ALERT`. | Fallback logic + tests — **Done 2026-11-25:** core path landed in 1.5; 1.6 adds protection for a partial parse (a whole section vanishing keeps its chunk with the old `fetched_on` and raises `ingestion_section_lost`; only chunks of sections still on the page are deleted), per-source error isolation (`ingestion_source_error`), and 11 tests for edge-cases 1.1, 1.2, 1.3, 1.6, C.4 |
 | 1.7 | **RAG retrieval module** | Embed the query through the embedder's **query** path (BGE instruction prefix; arch §6.1), search the vector store, return top-k chunks with scores. **Do not ship plain nearest-neighbour search.** Follow the [retrieval strategy](#retrieval-strategy-task-17): resolve the scheme (aliases), route the question to a `section_key` with the embedding topic router, then rank only the matching chunks. Help articles are always eligible, whatever scheme is named. A question the router cannot place (similarity below `τ_topic`, calibrated in 1.14) is "not covered". There is no unfiltered fallback. | `retriever` module + `config/topic_descriptors.yaml` + registry `aliases`; `scripts/retrieval_experiment.py` is the evidence — **Done 2026-11-25:** `src/core/retriever.py` (`Retriever.retrieve` returns `answer`, `not_covered` with a reason, or `ambiguous_scheme`), `config/topic_descriptors.yaml` (descriptors, `unknown_scheme_terms`, `unsupported_terms`), registry `aliases`, settings `rag_topic_threshold` / `rag_topic_margin`, `VectorStore.query(where=...)`; `scripts/ask_retriever.py` to try questions; 43 unit tests plus 33 real-model tests |
-| 1.8 | **Answer generator** | Takes retrieved chunks and generates an answer with **1 citation** (source URL + last-checked date). Returns a citation snapshot (`fetched_on`, `content_hash`) for draft storage. Below threshold: "not covered" + search terms used. Ambiguous scheme: `ambiguous_scheme` (1.15). Never falls back on model knowledge. | `answer_generator` module |
+| 1.8 | **Answer generator** | Takes retrieved chunks and generates an answer with **1 citation** (source URL + last-checked date). Returns a citation snapshot (`fetched_on`, `content_hash`) for draft storage. Below threshold: "not covered" + search terms used. Ambiguous scheme: `ambiguous_scheme` (1.15). Never falls back on model knowledge. **Runs on `openai/gpt-oss-120b` (OpenAI-compatible endpoint, Groq by default) under hard limits: 30 requests/minute, 8K tokens/minute, 1K requests/day, 200K tokens/day.** The token limits bind first, so see [LLM rate limits](#llm-rate-limits-task-18). | `answer_generator` module + `rate_limit` module — **Done 2026-11-25:** `src/core/answer_generator.py` (`FactsAnswerGenerator.answer`), `src/core/rate_limit.py` (limiter inside the OpenAI-compatible provider in `src/core/llm.py`), settings `LLM_PROVIDER`, `OPENAI_BASE_URL`, `LLM_RPM/TPM/RPD/TPD`; `scripts/ask_facts.py`; 68 tests. Allowlist validation stays with 1.10 and the prompt file with 1.16 |
 | 1.9 | **Refusal handler** | When the question is out of scope: a polite refusal that restates the facts-only scope and gives exactly one AMFI or SEBI education link from the registry's `refusal_links`. | `refusal` module |
 | 1.10 | **Source-domain allowlist check** | Validate that every citation URL belongs to `allowed_citation_domains`. The check runs **at answer time**, not only at ingestion, so a registry change takes effect immediately (edge-case 1.14). | Validation in `answer_generator` |
 | 1.11 | **Topic coverage test** | Test retrieval and answer quality for all required topics: expense ratio, exit load, minimum SIP/lump sum, ELSS lock-in, riskometer, benchmark, fund manager, download steps. | Test suite for 10+ topics |
@@ -289,6 +289,33 @@ Descriptors for "TER" and "CAS / ELSS report" were also added, which fixed the t
 - Scores returned are cosine similarities in [0, 1] and results are ordered best first.
 - A regression run of `scripts/retrieval_experiment.py`'s held-out set stays at or above the recorded numbers.
 
+### LLM Rate Limits (task 1.8)
+
+The chat model is `openai/gpt-oss-120b`, with account limits of **30 requests/minute, 8,000 tokens/minute, 1,000 requests/day and 200,000 tokens/day**. The endpoint is configurable (`OPENAI_BASE_URL`, default Groq's OpenAI-compatible URL, where these limits come from); select it with `LLM_PROVIDER=openai` and an API key. Embeddings are local (ADR-11) and use none of this budget.
+
+**What the numbers mean.** Requests are not the constraint: 30 a minute and 1K a day are far more than the tokens allow. The token limits are:
+- **8K a minute** is about 7 Facts calls a minute in the worst case (a call reserves its prompt estimate, about 600 tokens, plus up to 400 completion tokens).
+- **200K a day** is shared by *every* chat-model call. A Facts call really costs about 400–600 tokens (estimate, to be measured against the first live calls), so Facts alone allows a few hundred answers a day. The architecture has about 6 model calls per question (arch §8.8), so the day budget supports roughly **60–100 complete questions** once the Controller, Composer and Reviewer exist. That is a Phase 3 sizing risk. Raising the budget or moving some agents to a cheaper model is a decision for then.
+
+**How the code stays inside the limits** (`src/core/rate_limit.py`, applied to every call at the provider, so no caller can bypass it):
+
+| Mechanism | Behaviour |
+|---|---|
+| Reserve before the call | Each call reserves a worst case (estimated prompt tokens, counted conservatively, plus the full `max_tokens`), then the reservation is replaced by the real usage the API reports. Every retry attempt is counted separately. |
+| 90% headroom | Limits are applied at 90% (`LLM_LIMIT_HEADROOM`) because tokens are estimated before the call. |
+| Per-minute limits | If the window is full, wait for it to free, up to `LLM_MAX_WAIT_SECONDS` (10 s, so the 20 s Facts timeout still holds). A longer wait is refused with `LLMBudgetExceeded`. |
+| Per-day limits | Refused at once with `LLMBudgetExceeded`; waiting is pointless. The daily count is saved to `data/llm_usage.json` after each call, so a restart cannot reset it and overspend. A warning is logged at 80%. |
+| Server `429` | Reads `Retry-After` and holds every caller back for that long. After the retries, it surfaces as `LLMBudgetExceeded` (`server_429`). |
+| Small prompts | At most three chunks from one page (about 60–290 characters each), `reasoning_effort=low`, completion capped at 400 tokens. gpt-oss spends reasoning tokens from the same cap, so a cut-off completion is treated as unusable, not trusted. |
+| Cache | An identical question over identical chunk content costs no tokens (256 entries, keyed on chunk `content_hash` so a re-ingested chunk invalidates it). |
+| No wasted calls | A question the retriever rejects (not covered, ambiguous, unknown scheme, unsupported attribute) never reaches the model. |
+
+**When a limit blocks a call, Facts degrades instead of failing:** the answer is the retrieved chunk's own text with the same citation and snapshot, marked `source=extractive` with `fallback_reason=llm_budget:<kind>`. It uses no model, so it cannot invent anything. Other model failures (timeout, API error) raise `FactsUnavailable`, which the Controller treats as `unavailable` (arch §8.4 rule 4). Extractive answers are never cached, so the model is used again as soon as the budget allows.
+
+**Never model knowledge.** The model gets only the chunks and is told to reply `NOT_COVERED` when they lack the answer (the backstop for "portfolio turnover ratio"). Its text is then checked: every figure must appear in the chunks, and an answer that fails is replaced by the chunk text. The question is PII-redacted before it leaves the process.
+
+**Tests (68):** limiter window sliding, token and request waits, wait cap, daily refusal and reset, restart persistence, corrupt file, headroom, settle, concurrent callers, server 429; provider parameters (`max_completion_tokens`, `reasoning_effort`, base URL, every retry counted); answers with one citation and snapshot; `NOT_COVERED` in any formatting; ungrounded figures; budget exhaustion for every limit kind; cache; empty or cut-off completions; and an end-to-end run where a nearly spent day degrades to extractive answers.
+
 ### Acceptance Criteria
 
 - [ ] All 5 scheme pages are fetched, parsed, chunked, and embedded successfully.
@@ -302,6 +329,7 @@ Descriptors for "TER" and "CAS / ELSS report" were also added, which fixed the t
 - [ ] Golden set: ≥95% of in-corpus questions cite the expected chunk; **100%** of out-of-corpus questions return "not covered" + search terms. Never model fallback.
 - [ ] The calibrated thresholds (`τ_topic`, chunk-score floor) and their calibration curves are recorded.
 - [ ] Retrieval follows the layered strategy (scheme resolution, topic routing, candidate ranking) and beats plain dense search on the held-out half of the golden set; no unfiltered fallback exists.
+- [ ] Every chat-model call stays inside 30 RPM / 8K TPM / 1K RPD / 200K TPD (at 90% headroom); a blocked call degrades to an extractive, cited answer and never raises into the user's reply.
 - [ ] Refusals are polite and include exactly one AMFI/SEBI link.
 - [ ] Citation URLs are all in the allowlist.
 - [ ] Diff-based re-embedding skips unchanged chunks.
@@ -851,6 +879,7 @@ Maps each requirement in [problemStatement.md](problemStatement.md) to the tasks
 - **Phase 1 retrieval strategy**, from the ingested corpus and 85 labelled probes (`scripts/retrieval_experiment.py`): plain dense search is not enough (paraphrases, no "not covered", no ambiguity detection), BM25 hybrid is worse, a keyword router overfits (97% tuning, 72% held-out). The adopted design is scheme resolution, an embedding topic router, then ranking within the candidate chunks.
   - 1.7 rewritten to that design; new section "Retrieval Strategy (task 1.7)" with the comparison, the pipeline and its tests.
   - 1.7 built (`src/core/retriever.py`): 84 of 85 probes right end to end on the real corpus; the unsupported-terms list and the two-topic ordering were added after the first held-out run and are flagged as such.
+  - 1.8 built on `openai/gpt-oss-120b` with a client-side rate limiter (30 RPM, 8K TPM, 1K RPD, 200K TPD); new section "LLM Rate Limits". Sizing note: at about 6 model calls per question the 200K-token day supports roughly 60–100 full questions, a Phase 3 risk.
   - 1.13 requires a dev/held-out split; 1.14 calibrates `τ_topic` because the raw chunk score does not separate out-of-corpus questions; 1.15 takes ambiguity detection from the router; one new acceptance criterion.
 
 **Revision 2.4 — 2026-11-24**

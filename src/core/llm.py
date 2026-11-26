@@ -35,6 +35,11 @@ from tenacity import (
 
 from src.core.config import settings
 from src.core.logging import get_logger
+from src.core.rate_limit import (
+    LLMBudgetExceeded,
+    estimate_tokens,
+    get_limiter,
+)
 
 log = get_logger(__name__)
 
@@ -73,7 +78,9 @@ class LLMResponse:
         prompt_tokens: int = 0,
         completion_tokens: int = 0,
         latency_ms: int = 0,
+        finish_reason: str | None = None,
     ) -> None:
+        self.finish_reason = finish_reason  # "length" = cut off (a reasoning model can run out)
         self.text = text
         self.model = model
         self.prompt_tokens = prompt_tokens
@@ -110,6 +117,17 @@ def _is_retryable(exc: BaseException) -> bool:
     return False
 
 
+def _retry_after_seconds(exc: BaseException) -> float | None:
+    """Seconds the server asked us to wait (HTTP 429), or None if this is not a rate-limit error."""
+    if getattr(exc, "status_code", None) != 429:
+        return None
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    try:
+        return float(headers.get("retry-after", 10))
+    except (TypeError, ValueError):
+        return 10.0
+
+
 def _make_retry():
     """Create a tenacity retry decorator for LLM/network calls."""
     return retry(
@@ -127,6 +145,8 @@ _retry = _make_retry()
 
 
 class _GeminiProvider:
+    name = "gemini"
+
     def __init__(self) -> None:
         if not _GEMINI_AVAILABLE:
             raise ImportError("google-genai is not installed.")
@@ -166,12 +186,25 @@ class _GeminiProvider:
 
 
 class _OpenAIProvider:
+    """OpenAI-compatible chat endpoint (openai/gpt-oss-120b on Groq by default), rate-limited."""
+
+    name = "openai"
+
     def __init__(self) -> None:
         if not _OPENAI_AVAILABLE:
             raise ImportError("openai is not installed.")
-        self._client = AsyncOpenAI(api_key=settings.openai_api_key)
+        self._client = AsyncOpenAI(
+            api_key=settings.openai_api_key,
+            base_url=settings.openai_base_url or None,
+            max_retries=0,  # retries are ours (tenacity), so each attempt is counted by the limiter
+        )
         self._model_name = settings.openai_llm_model
-        log.info("llm_provider_init", provider="openai", model=self._model_name)
+        log.info(
+            "llm_provider_init",
+            provider="openai",
+            model=self._model_name,
+            base_url=settings.openai_base_url or "default",
+        )
 
     @_retry
     async def generate(
@@ -181,27 +214,45 @@ class _OpenAIProvider:
         temperature: float = 0.1,
         max_tokens: int = 1024,
     ) -> LLMResponse:
-        t0 = time.perf_counter()
         messages: list[dict[str, str]] = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
 
-        response = await self._client.chat.completions.create(
-            model=self._model_name,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
+        # Reserve the worst case (prompt estimate + the full completion allowance) before the call.
+        # Inside the retried function, so every attempt is counted against the limits.
+        limiter = get_limiter()
+        estimate = estimate_tokens(system_prompt, prompt) + max_tokens
+        reservation = await limiter.acquire(estimate)
+
+        kwargs: dict = {}
+        if settings.llm_reasoning_effort:
+            kwargs["extra_body"] = {"reasoning_effort": settings.llm_reasoning_effort}
+        t0 = time.perf_counter()
+        try:
+            response = await self._client.chat.completions.create(
+                model=self._model_name,
+                messages=messages,
+                temperature=temperature,
+                max_completion_tokens=max_tokens,
+                **kwargs,
+            )
+        except Exception as exc:
+            retry_after = _retry_after_seconds(exc)
+            if retry_after is not None:  # the server says we are over its limit
+                limiter.penalize(retry_after)
+            raise  # reservation stays at the worst case: a failed call may still have counted
         latency_ms = int((time.perf_counter() - t0) * 1000)
-        choice = response.choices[0].message.content or ""
         usage = response.usage
+        reservation.settle((usage.prompt_tokens + usage.completion_tokens) if usage else estimate)
+        choice = response.choices[0]
         return LLMResponse(
-            text=choice,
+            text=choice.message.content or "",
             model=self._model_name,
             prompt_tokens=usage.prompt_tokens if usage else 0,
             completion_tokens=usage.completion_tokens if usage else 0,
             latency_ms=latency_ms,
+            finish_reason=getattr(choice, "finish_reason", None),
         )
 
 
@@ -210,6 +261,8 @@ class _OpenAIProvider:
 
 class _MockProvider:
     """Deterministic mock used in unit tests — never makes network calls."""
+
+    name = "mock"
 
     def __init__(self) -> None:
         log.info("llm_provider_init", provider="mock")
@@ -234,6 +287,14 @@ class _MockProvider:
 
 
 def _build_provider() -> _GeminiProvider | _OpenAIProvider | _MockProvider:
+    if settings.llm_provider == "openai":
+        if not (settings.openai_api_key and _OPENAI_AVAILABLE):
+            raise RuntimeError("LLM_PROVIDER=openai needs OPENAI_API_KEY and the openai package")
+        return _OpenAIProvider()
+    if settings.llm_provider == "gemini":
+        if not (settings.gemini_api_key and _GEMINI_AVAILABLE):
+            raise RuntimeError("LLM_PROVIDER=gemini needs GEMINI_API_KEY and google-genai")
+        return _GeminiProvider()
     if (
         settings.app_env == "development"
         and not settings.gemini_api_key
@@ -267,13 +328,33 @@ class LLMClient:
         temperature: float = 0.1,
         max_tokens: int = 1024,
     ) -> LLMResponse:
-        """Generate text from the LLM."""
-        return await self._provider.generate(
-            prompt=prompt,
-            system_prompt=system_prompt,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
+        """
+        Generate text from the LLM.
+
+        Raises ``LLMBudgetExceeded`` when a rate limit blocks the call: ours (see
+        ``src/core/rate_limit.py``) or the server's 429 after the retries.
+        """
+        try:
+            return await self._provider.generate(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+        except LLMBudgetExceeded:
+            raise
+        except Exception as exc:
+            retry_after = _retry_after_seconds(exc)
+            if retry_after is not None:
+                raise LLMBudgetExceeded(
+                    "server_429", "the provider kept answering 429", retry_after
+                ) from exc
+            raise
+
+    @property
+    def provider_name(self) -> str:
+        """``gemini``, ``openai`` or ``mock``: callers use it to skip the model when it is a mock."""
+        return getattr(self._provider, "name", "mock")
 
     def use_mock(self) -> None:
         """Switch to the mock provider — useful in tests."""
