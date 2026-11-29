@@ -178,6 +178,12 @@ class Retriever:
         self._unknown_terms: list[str] = []
         self._unsupported_terms: list[str] = []
 
+    @property
+    def registry(self) -> SourceRegistry:
+        if self._registry is None:
+            self._registry = SourceRegistry()
+        return self._registry
+
     # ── Start-up (lazy) ────────────────────────────────────────────────────────
 
     @property
@@ -189,9 +195,7 @@ class Retriever:
     def _load(self) -> None:
         if self._ready:
             return
-        registry = self._registry
-        if registry is None:
-            registry = self._registry = SourceRegistry()
+        registry = self.registry
         self._aliases = {
             s.scheme_id: derive_aliases(s)
             for s in registry.active_schemes()  # help articles are scheme-independent

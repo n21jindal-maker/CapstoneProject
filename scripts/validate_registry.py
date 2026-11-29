@@ -117,6 +117,15 @@ def validate(registry_path: Path | None = None) -> bool:
         errors.append("amfi_investor_education refusal link is empty")
     if not registry.sebi_education_link():
         errors.append("sebi_investor_education refusal link is empty")
+    for name, link in (
+        ("amfi_investor_education", registry.amfi_education_link()),
+        ("sebi_investor_education", registry.sebi_education_link()),
+    ):
+        # A refusal link must be https on refusal_link_domains: a refusal carries nothing else.
+        if link and not registry.is_refusal_domain(link):
+            errors.append(
+                f"refusal link {name} {link!r} is not an https URL on refusal_link_domains"
+            )
 
     # ── Report ─────────────────────────────────────────────────────────────────
     for w in warnings:

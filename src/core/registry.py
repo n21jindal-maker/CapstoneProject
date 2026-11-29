@@ -15,7 +15,9 @@ Usage
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import BaseModel, field_validator
@@ -24,6 +26,26 @@ from src.core.config import settings
 from src.core.logging import get_logger
 
 log = get_logger(__name__)
+
+
+def host_on_domains(url: str, domains: Iterable[str]) -> bool:
+    """
+    True if *url* is an https URL whose host is one of *domains* or a subdomain of one.
+
+    Compared on the parsed host, never on a substring: ``https://groww.in.evil.com/x``,
+    ``https://evil.com/groww.in`` and ``https://groww.in@evil.com`` all fail for ``groww.in``.
+    Plain ``http`` is refused, because every citation and refusal link is https.
+    """
+    if not isinstance(url, str) or not url or any(c.isspace() or ord(c) < 32 for c in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").rstrip(".").lower()
+    except ValueError:
+        return False
+    if parts.scheme != "https" or not host:
+        return False
+    return any(host == d or host.endswith("." + d) for d in (d.lower() for d in domains))
 
 
 # ── Pydantic models ────────────────────────────────────────────────────────────
@@ -74,6 +96,7 @@ class SourceRegistry:
     def __init__(self, path: Path | None = None) -> None:
         self._path = path or settings.source_registry_path_obj
         self._config = self._load()
+        self._mtime = self._path.stat().st_mtime_ns
         log.info(
             "registry_loaded",
             path=str(self._path),
@@ -90,6 +113,30 @@ class SourceRegistry:
         raw = yaml.safe_load(self._path.read_text(encoding="utf-8"))
         config = RegistryConfig.model_validate(raw)
         return config
+
+    def reload_if_changed(self) -> bool:
+        """
+        Re-read the YAML if the file changed since it was loaded; True if it was reloaded.
+
+        Called before every answer's citation check, so an edit to ``allowed_citation_domains``
+        takes effect on the next answer without a restart (edge-case 1.14). A broken edit is
+        logged and the last good registry stays in force: answering never crashes on a typo.
+        """
+        try:
+            mtime = self._path.stat().st_mtime_ns
+        except OSError:
+            return False
+        if mtime == self._mtime:
+            return False
+        try:
+            config = self._load()
+        except Exception as exc:  # noqa: BLE001 - keep serving with the last good config
+            log.error("registry_reload_failed", path=str(self._path), error=str(exc))
+            self._mtime = mtime  # do not retry (and re-log) until the file changes again
+            return False
+        self._config, self._mtime = config, mtime
+        log.info("registry_reloaded", path=str(self._path))
+        return True
 
     # ── Accessors ──────────────────────────────────────────────────────────────
 
@@ -112,14 +159,14 @@ class SourceRegistry:
 
     def is_citation_allowed(self, url: str) -> bool:
         """
-        Return True if *url* belongs to an allowed citation domain.
+        Return True if *url* is an https URL on an allowed citation domain (or a subdomain).
         Every citation in a reply or explainer MUST pass this check.
         """
-        return any(domain in url for domain in self._config.allowed_citation_domains)
+        return host_on_domains(url, self._config.allowed_citation_domains)
 
     def is_refusal_domain(self, url: str) -> bool:
-        """Return True if *url* is from an allowed refusal-link domain."""
-        return any(domain in url for domain in self._config.refusal_link_domains)
+        """Return True if *url* is an https URL on an allowed refusal-link domain."""
+        return host_on_domains(url, self._config.refusal_link_domains)
 
     def amfi_education_link(self) -> str:
         return self._config.refusal_links.get(
