@@ -81,6 +81,23 @@ def _uuid() -> str:
     return str(uuid.uuid4())
 
 
+class UTCDateTime(TypeDecorator):
+    """Stores UTC; always returns timezone-aware UTC (SQLite drops tzinfo otherwise)."""
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("naive datetime; pass a timezone-aware value (use the Clock)")
+        return value.astimezone(UTC).replace(tzinfo=None)
+
+    def process_result_value(self, value: datetime | None, dialect) -> datetime | None:
+        return value.replace(tzinfo=UTC) if value is not None else None
+
+
 # ── Models ─────────────────────────────────────────────────────────────────────
 
 
@@ -149,7 +166,8 @@ class Review(Base):
     title: Mapped[str | None] = mapped_column(String(512), nullable=True)
     text_redacted: Mapped[str] = mapped_column(Text)
     review_date: Mapped[date] = mapped_column(Date)
-    ingested_on: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # UTC, set by the Clock; the window claim compares it with run.started_at (arch §6.2).
+    ingested_on: Mapped[datetime] = mapped_column(UTCDateTime, server_default=func.now())
     pulse_window_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("pulse_window.pulse_window_id"), nullable=True
     )
@@ -321,23 +339,6 @@ class SupportSignal(Base):
         String(64), ForeignKey("pulse.pulse_id"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
-
-
-class UTCDateTime(TypeDecorator):
-    """Stores UTC; always returns timezone-aware UTC (SQLite drops tzinfo otherwise)."""
-
-    impl = DateTime
-    cache_ok = True
-
-    def process_bind_param(self, value: datetime | None, dialect) -> datetime | None:
-        if value is None:
-            return None
-        if value.tzinfo is None:
-            raise ValueError("naive datetime; pass a timezone-aware value (use the Clock)")
-        return value.astimezone(UTC).replace(tzinfo=None)
-
-    def process_result_value(self, value: datetime | None, dialect) -> datetime | None:
-        return value.replace(tzinfo=UTC) if value is not None else None
 
 
 class PipelineRun(Base):
