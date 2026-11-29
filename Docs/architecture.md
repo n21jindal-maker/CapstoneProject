@@ -396,7 +396,7 @@ erDiagram
 2. **Review deduplication:** `hashed_store_id` is a one-way hash of the Play Store review identifier. No review appears in two pulse windows.
 3. **Citation integrity:** Every `CORPUS_CHUNK` retains its `source_url` and `fetched_on`. Every draft's `citation_url` must resolve to a chunk in the corpus.
 4. **Tombstone on fetch failure:** If ingestion fails for a source, the existing chunks remain live with their original `fetched_on` date. No silent data loss.
-5. **Single window assignment:** a review joins a pulse window exactly once — claimed by the first **scheduled** weekly run that publishes with it (`pulse_window_id IS NULL` and `ingested_on` before that run's cut-off, taken after it has stored its own reviews). The claim is committed in the same transaction that persists the validated pulse; if validators block the run, the claim rolls back and the next run picks those reviews up. **Manual runs mid-week are previews: they claim nothing and publish nothing**, so reviews fetched on Wednesday and Thursday stay in the same open window until Monday's run (ADR-9). Published windows are never re-opened.
+5. **Single window assignment:** a review joins a pulse window exactly once — claimed by the first **scheduled** weekly run that publishes with it (`pulse_window_id IS NULL` and `ingested_on` at or before that run's cut-off, taken after it has stored its own reviews). The claim is committed in the same transaction that persists the validated pulse; if validators block the run, the claim rolls back and the next run picks those reviews up. **Manual runs mid-week are previews: they claim nothing and publish nothing**, so reviews fetched on Wednesday and Thursday stay in the same open window until Monday's run (ADR-9). Published windows are never re-opened.
 6. **One active canonical per fee topic:** publishing a new explainer for a `fee_topic` retires the previous one in the same transaction.
 7. **Approval binds to text:** `approved_text_hash` is the SHA-256 of the exact reply text shown on the approval screen. Any later change invalidates the approval.
 8. **Drafts are immutable versions:** rework, refinement and human edit each create a new `DRAFT` row linked by `parent_draft_id`, so the audit trail shows what the system wrote and what the human sent. Only the `is_current` version can be acted on (ADR-10).
@@ -524,7 +524,7 @@ flowchart TD
 
 #### Window assignment
 
-The run records `started_at`, fetches and stores reviews, then fixes its **cut-off** and claims every review with `pulse_window_id IS NULL` and `ingested_on` before it. The window is `[previous published window_end, cut-off)`, one per week. A manual run does the same work but as a **preview**: it claims nothing, publishes nothing, and replaces the previous preview of the open window. The claim commits only together with a validated pulse (invariant 5), so blocked runs never strand reviews in an unpublished window.
+The run records `started_at`, fetches and stores reviews, then fixes its **cut-off** and claims every review with `pulse_window_id IS NULL` and `ingested_on` at or before it. The window is `[previous published window_end, cut-off)`, one per week. A manual run does the same work but as a **preview**: it claims nothing, publishes nothing, and replaces the previous preview of the open window. The claim commits only together with a validated pulse (invariant 5), so blocked runs never strand reviews in an unpublished window.
 
 #### Clustering and selection
 

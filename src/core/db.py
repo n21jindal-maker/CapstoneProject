@@ -143,8 +143,10 @@ class PulseWindow(Base):
     __tablename__ = "pulse_window"
 
     pulse_window_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
-    window_start: Mapped[datetime] = mapped_column(DateTime)
-    window_end: Mapped[datetime] = mapped_column(DateTime)
+    window_start: Mapped[datetime] = mapped_column(UTCDateTime)  # UTC, aware
+    window_end: Mapped[datetime] = mapped_column(
+        UTCDateTime
+    )  # the cut-off of the run that published it
     is_manual: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
@@ -191,8 +193,10 @@ class Theme(Base):
         String(64), ForeignKey("pulse_window.pulse_window_id")
     )
     review_count: Mapped[int] = mapped_column(Integer, default=0)
-    window_start: Mapped[datetime] = mapped_column(DateTime)
-    window_end: Mapped[datetime] = mapped_column(DateTime)
+    window_start: Mapped[datetime] = mapped_column(UTCDateTime)  # UTC, aware
+    window_end: Mapped[datetime] = mapped_column(
+        UTCDateTime
+    )  # the cut-off of the run that published it
     is_top_theme: Mapped[bool] = mapped_column(Boolean, default=False)
     is_fee_theme: Mapped[bool] = mapped_column(Boolean, default=False)
 
@@ -333,8 +337,10 @@ class SupportSignal(Base):
     signal_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
     question_cluster_label: Mapped[str] = mapped_column(String(256))
     occurrence_count: Mapped[int] = mapped_column(Integer)
-    window_start: Mapped[datetime] = mapped_column(DateTime)
-    window_end: Mapped[datetime] = mapped_column(DateTime)
+    window_start: Mapped[datetime] = mapped_column(UTCDateTime)  # UTC, aware
+    window_end: Mapped[datetime] = mapped_column(
+        UTCDateTime
+    )  # the cut-off of the run that published it
     target_pulse_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("pulse.pulse_id"), nullable=True
     )

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -128,8 +128,8 @@ async def seed() -> None:
         # Pulse window
         window = PulseWindow(
             pulse_window_id="pw-seed-001",
-            window_start=datetime.utcnow() - timedelta(days=7),
-            window_end=datetime.utcnow(),
+            window_start=datetime.now(UTC) - timedelta(days=7),
+            window_end=datetime.now(UTC),
             is_manual=False,
         )
         session.add(window)
