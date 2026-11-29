@@ -122,11 +122,14 @@ class Settings(BaseSettings):
     # ── RAG ───────────────────────────────────────────────────────────────
     rag_top_k: int = Field(default=5, ge=1, le=20)
     # Sanity floor on the best chunk's cosine score. It does NOT decide in/out of scope: the raw
-    # score does not separate the two (plan, Retrieval Strategy). Calibrated in task 1.14.
-    rag_score_threshold: float = Field(default=0.45, ge=0.0, le=1.0)
+    # score does not separate the two (plan, Retrieval Strategy). Calibrated in task 1.14 (0.55):
+    # 0.05 below the lowest correct dev answer. See Docs/calibration-1.14.md.
+    rag_score_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
     # Topic router (task 1.7): minimum similarity between the question and a section descriptor.
-    # 0.55 comes from the 85-probe experiment (usable range 0.50-0.60); calibrated in 1.14.
-    rag_topic_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
+    # Calibrated in task 1.14 on the golden set: 0.57, the middle of the 0.54-0.59 plateau that
+    # answers no out-of-corpus dev question. Re-run scripts/calibrate_thresholds.py if the model,
+    # the descriptors or the golden set change.
+    rag_topic_threshold: float = Field(default=0.57, ge=0.0, le=1.0)
     # A second section is also a candidate when it is within this margin of the best one.
     rag_topic_margin: float = Field(default=0.03, ge=0.0, le=1.0)
     rag_candidate_limit: int = Field(default=50, ge=1, le=500)

@@ -1,0 +1,933 @@
+# Golden question set for Facts retrieval (plan tasks 1.13, 1.14; reused by evaluation 6.8).
+#
+# One entry per question. `expect` is `answer` (with the acceptable top-1 `scheme/section` ids in `chunks`),
+# `not_covered`, or `ambiguous_scheme`. `layer: compliance` marks advice questions: refusing them is the
+# Compliance Agent's job (Phase 3), so the retriever is scored on them but they never gate calibration.
+#
+# SPLIT DISCIPLINE: `dev` is for writing topic descriptors and choosing thresholds. `heldout` is only
+# scored, never tuned on. If a held-out miss tempts you to edit config/topic_descriptors.yaml, write a new
+# dev question for the same phrasing instead and leave the held-out one alone.
+#
+# The first 85 entries are the probes of scripts/retrieval_experiment.py (dev = tuning, heldout = held-out).
+# The rest were written on 2026-11-29 for coverage: every (scheme, section) in both halves, paraphrase pairs,
+# Hinglish (risk R16), extra ambiguous and not-covered questions.
+
+- id: g001
+  split: dev
+  group: named
+  layer: retrieval
+  question: What's the expense ratio of HDFC large cap mutual fund?
+  expect: answer
+  chunks: [hdfc-large-cap/expense_ratio]
+- id: g002
+  split: dev
+  group: named
+  layer: retrieval
+  question: What is the exit load of HDFC Mid Cap?
+  expect: answer
+  chunks: [hdfc-mid-cap/exit_load]
+- id: g003
+  split: dev
+  group: named
+  layer: retrieval
+  question: Tell me the benchmark of HDFC small cap fund
+  expect: answer
+  chunks: [hdfc-small-cap/benchmark]
+- id: g004
+  split: dev
+  group: named
+  layer: retrieval
+  question: Who is the fund manager of HDFC ELSS Tax Saver?
+  expect: answer
+  chunks: [hdfc-elss/fund_manager]
+- id: g005
+  split: dev
+  group: named
+  layer: retrieval
+  question: What is the riskometer rating of HDFC Gold ETF fund of fund?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/riskometer]
+- id: g006
+  split: dev
+  group: named
+  layer: retrieval
+  question: What is the lock-in period of HDFC ELSS?
+  expect: answer
+  chunks: [hdfc-elss/elss_lock_in]
+- id: g007
+  split: dev
+  group: named
+  layer: retrieval
+  question: What is the minimum SIP for HDFC Large Cap?
+  expect: answer
+  chunks: [hdfc-large-cap/minimum_sip]
+- id: g008
+  split: dev
+  group: named
+  layer: retrieval
+  question: What is the minimum lumpsum investment in HDFC Small Cap?
+  expect: answer
+  chunks: [hdfc-small-cap/minimum_lumpsum]
+- id: g009
+  split: dev
+  group: named
+  layer: retrieval
+  question: How is HDFC Mid Cap taxed when I redeem?
+  expect: answer
+  chunks: [hdfc-mid-cap/tax]
+- id: g010
+  split: dev
+  group: named
+  layer: retrieval
+  question: What is the expense ratio of HDFC Gold ETF FoF?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/expense_ratio]
+- id: g011
+  split: dev
+  group: named
+  layer: retrieval
+  question: Exit load for HDFC ELSS Tax Saver fund?
+  expect: answer
+  chunks: [hdfc-elss/exit_load]
+- id: g012
+  split: dev
+  group: named
+  layer: retrieval
+  question: Which index does HDFC Large Cap track as benchmark?
+  expect: answer
+  chunks: [hdfc-large-cap/benchmark]
+- id: g013
+  split: dev
+  group: named
+  layer: retrieval
+  question: What does the HDFC Gold ETF FoF invest in?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/overview, hdfc-gold-etf-fof/underlying_etf]
+- id: g014
+  split: dev
+  group: named
+  layer: retrieval
+  question: Fund manager of HDFC Small Cap fund
+  expect: answer
+  chunks: [hdfc-small-cap/fund_manager]
+- id: g015
+  split: dev
+  group: named
+  layer: retrieval
+  question: How risky is HDFC Mid Cap fund?
+  expect: answer
+  chunks: [hdfc-mid-cap/riskometer]
+- id: g016
+  split: dev
+  group: named
+  layer: retrieval
+  question: What is the minimum SIP amount for HDFC ELSS?
+  expect: answer
+  chunks: [hdfc-elss/minimum_sip]
+- id: g017
+  split: dev
+  group: named
+  layer: retrieval
+  question: Minimum investment for HDFC Large Cap
+  expect: answer
+  chunks: [hdfc-large-cap/minimum_lumpsum, hdfc-large-cap/minimum_sip]
+- id: g018
+  split: dev
+  group: named
+  layer: retrieval
+  question: HDFC Small Cap investment objective
+  expect: answer
+  chunks: [hdfc-small-cap/overview]
+- id: g019
+  split: dev
+  group: named
+  layer: retrieval
+  question: Stamp duty and tax on HDFC Gold ETF FoF redemption
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/tax]
+- id: g020
+  split: dev
+  group: named
+  layer: retrieval
+  question: exit load hdfc small cap
+  expect: answer
+  chunks: [hdfc-small-cap/exit_load]
+- id: g021
+  split: dev
+  group: paraphrase
+  layer: retrieval
+  question: What is the TER of HDFC Large Cap fund
+  expect: answer
+  chunks: [hdfc-large-cap/expense_ratio]
+- id: g022
+  split: dev
+  group: paraphrase
+  layer: retrieval
+  question: What annual fee does HDFC Mid Cap charge?
+  expect: answer
+  chunks: [hdfc-mid-cap/expense_ratio]
+- id: g023
+  split: dev
+  group: paraphrase
+  layer: retrieval
+  question: Is there a penalty if I withdraw HDFC Small Cap early?
+  expect: answer
+  chunks: [hdfc-small-cap/exit_load]
+- id: g024
+  split: dev
+  group: paraphrase
+  layer: retrieval
+  question: What's the least I can invest monthly in HDFC Large Cap?
+  expect: answer
+  chunks: [hdfc-large-cap/minimum_sip]
+- id: g025
+  split: dev
+  group: paraphrase
+  layer: retrieval
+  question: Who manages HDFC Mid Cap fund?
+  expect: answer
+  chunks: [hdfc-mid-cap/fund_manager]
+- id: g026
+  split: dev
+  group: paraphrase
+  layer: retrieval
+  question: How long is my money locked in HDFC ELSS?
+  expect: answer
+  chunks: [hdfc-elss/elss_lock_in]
+- id: g027
+  split: dev
+  group: paraphrase
+  layer: retrieval
+  question: What are the capital gains tax rules for HDFC Large Cap?
+  expect: answer
+  chunks: [hdfc-large-cap/tax]
+- id: g028
+  split: dev
+  group: paraphrase
+  layer: retrieval
+  question: what charges will I pay on HDFC Small Cap each year
+  expect: answer
+  chunks: [hdfc-small-cap/expense_ratio]
+- id: g029
+  split: dev
+  group: paraphrase
+  layer: retrieval
+  question: one time minimum amount for HDFC Mid Cap
+  expect: answer
+  chunks: [hdfc-mid-cap/minimum_lumpsum]
+- id: g030
+  split: dev
+  group: paraphrase
+  layer: retrieval
+  question: which benchmark index is HDFC Gold ETF FoF compared against
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/benchmark]
+- id: g031
+  split: dev
+  group: help
+  layer: retrieval
+  question: How do I download my capital gains statement?
+  expect: answer
+  chunks: [groww-help-cas/statement_download, groww-help-elss-tax-statement/statement_download]
+- id: g032
+  split: dev
+  group: help
+  layer: retrieval
+  question: How can I get my ELSS tax statement?
+  expect: answer
+  chunks: [groww-help-elss-tax-statement/statement_download]
+- id: g033
+  split: dev
+  group: help
+  layer: retrieval
+  question: How do I generate my CAS from CAMS?
+  expect: answer
+  chunks: [groww-help-cas/statement_download]
+- id: g034
+  split: dev
+  group: help
+  layer: retrieval
+  question: Where can I download my consolidated account statement?
+  expect: answer
+  chunks: [groww-help-cas/statement_download]
+- {id: g035, split: dev, group: ambiguous, layer: retrieval, question: 'What''s the expense ratio?', expect: ambiguous_scheme}
+- {id: g036, split: dev, group: ambiguous, layer: retrieval, question: 'What is the exit load?', expect: ambiguous_scheme}
+- {id: g037, split: dev, group: ambiguous, layer: retrieval, question: 'Who is the fund manager?', expect: ambiguous_scheme}
+- {id: g038, split: dev, group: ambiguous, layer: retrieval, question: 'What is the minimum SIP amount?', expect: ambiguous_scheme}
+- {id: g039, split: dev, group: ambiguous, layer: retrieval, question: 'What is the benchmark?', expect: ambiguous_scheme}
+- id: g040
+  split: dev
+  group: no_scheme_needed
+  layer: retrieval
+  question: What is the lock-in period for ELSS?
+  expect: answer
+  chunks: [hdfc-elss/elss_lock_in]
+- id: g041
+  split: dev
+  group: no_scheme_needed
+  layer: retrieval
+  question: Which fund is the underlying of the gold fund of fund?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/underlying_etf]
+- {id: g042, split: dev, group: out_of_corpus, layer: retrieval, question: 'What is the NAV of HDFC Large Cap today?', expect: not_covered}
+- {id: g043, split: dev, group: out_of_corpus, layer: retrieval, question: 'What returns did HDFC Mid Cap give in the last 3 years?', expect: not_covered}
+- {id: g044, split: dev, group: out_of_corpus, layer: retrieval, question: 'What is the expense ratio of SBI Bluechip Fund?', expect: not_covered}
+- {id: g045, split: dev, group: out_of_corpus, layer: retrieval, question: 'What is the exit load of HDFC Flexi Cap fund?', expect: not_covered}
+- {id: g046, split: dev, group: out_of_corpus, layer: retrieval, question: 'Who is the CEO of HDFC Mutual Fund?', expect: not_covered}
+- {id: g047, split: dev, group: out_of_corpus, layer: retrieval, question: 'What is the weather in Mumbai today?', expect: not_covered}
+- {id: g048, split: dev, group: out_of_corpus, layer: retrieval, question: 'How do I reset my Groww password?', expect: not_covered}
+- {id: g049, split: dev, group: out_of_corpus, layer: retrieval, question: 'What is the minimum SIP for HDFC Gold ETF FoF?', expect: not_covered}
+- {id: g050, split: dev, group: out_of_corpus, layer: retrieval, question: 'What is the Section 80C deduction limit for HDFC ELSS?', expect: not_covered}
+- {id: g051, split: dev, group: out_of_corpus, layer: retrieval, question: 'What is the AUM of HDFC Small Cap fund?', expect: not_covered}
+- {id: g052, split: dev, group: out_of_corpus, layer: retrieval, question: 'What are the top holdings of HDFC Large Cap?', expect: not_covered}
+- {id: g053, split: dev, group: out_of_corpus, layer: retrieval, question: Tell me a joke, expect: not_covered}
+- id: g054
+  split: heldout
+  group: named
+  layer: retrieval
+  question: Could you tell me the total expense ratio for the HDFC Mid Cap fund?
+  expect: answer
+  chunks: [hdfc-mid-cap/expense_ratio]
+- id: g055
+  split: heldout
+  group: named
+  layer: retrieval
+  question: What are the exit charges on HDFC Large Cap Fund?
+  expect: answer
+  chunks: [hdfc-large-cap/exit_load]
+- id: g056
+  split: heldout
+  group: named
+  layer: retrieval
+  question: What is HDFC Small Cap's riskometer classification?
+  expect: answer
+  chunks: [hdfc-small-cap/riskometer]
+- id: g057
+  split: heldout
+  group: named
+  layer: retrieval
+  question: who runs the HDFC Large Cap fund
+  expect: answer
+  chunks: [hdfc-large-cap/fund_manager]
+- id: g058
+  split: heldout
+  group: named
+  layer: retrieval
+  question: What benchmark is HDFC ELSS Tax Saver measured against?
+  expect: answer
+  chunks: [hdfc-elss/benchmark]
+- id: g059
+  split: heldout
+  group: named
+  layer: retrieval
+  question: What is the smallest SIP I can start in HDFC Mid Cap?
+  expect: answer
+  chunks: [hdfc-mid-cap/minimum_sip]
+- id: g060
+  split: heldout
+  group: named
+  layer: retrieval
+  question: Give me the lumpsum minimum for HDFC ELSS
+  expect: answer
+  chunks: [hdfc-elss/minimum_lumpsum]
+- id: g061
+  split: heldout
+  group: named
+  layer: retrieval
+  question: How many years is HDFC ELSS locked in?
+  expect: answer
+  chunks: [hdfc-elss/elss_lock_in]
+- id: g062
+  split: heldout
+  group: named
+  layer: retrieval
+  question: What are the tax implications of selling HDFC Gold ETF FoF?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/tax]
+- id: g063
+  split: heldout
+  group: named
+  layer: retrieval
+  question: Which ETF is the HDFC Gold fund of fund built on?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/underlying_etf]
+- id: g064
+  split: heldout
+  group: paraphrase
+  layer: retrieval
+  question: how much does HDFC Large Cap cost to hold per year
+  expect: answer
+  chunks: [hdfc-large-cap/expense_ratio]
+- id: g065
+  split: heldout
+  group: paraphrase
+  layer: retrieval
+  question: will I be charged if I redeem HDFC Mid Cap within a year
+  expect: answer
+  chunks: [hdfc-mid-cap/exit_load]
+- id: g066
+  split: heldout
+  group: paraphrase
+  layer: retrieval
+  question: What is the fund house and category of HDFC Small Cap?
+  expect: answer
+  chunks: [hdfc-small-cap/overview]
+- id: g067
+  split: heldout
+  group: paraphrase
+  layer: retrieval
+  question: minimum amount to begin a monthly SIP in HDFC Small Cap
+  expect: answer
+  chunks: [hdfc-small-cap/minimum_sip]
+- id: g068
+  split: heldout
+  group: paraphrase
+  layer: retrieval
+  question: what is the risk grade of HDFC Large Cap
+  expect: answer
+  chunks: [hdfc-large-cap/riskometer]
+- id: g069
+  split: heldout
+  group: paraphrase
+  layer: retrieval
+  question: how do I get my account statement from CAMS
+  expect: answer
+  chunks: [groww-help-cas/statement_download]
+- id: g070
+  split: heldout
+  group: help
+  layer: retrieval
+  question: steps to download ELSS report on Groww
+  expect: answer
+  chunks: [groww-help-elss-tax-statement/statement_download]
+- {id: g071, split: heldout, group: ambiguous, layer: retrieval, question: 'how much is the TER?', expect: ambiguous_scheme}
+- {id: g072, split: heldout, group: ambiguous, layer: retrieval, question: 'Is there an exit charge?', expect: ambiguous_scheme}
+- {id: g073, split: heldout, group: ambiguous, layer: retrieval, question: what is the riskometer level, expect: ambiguous_scheme}
+- id: g074
+  split: heldout
+  group: no_scheme_needed
+  layer: retrieval
+  question: What is the minimum lock-in for tax saving mutual funds from HDFC?
+  expect: answer
+  chunks: [hdfc-elss/elss_lock_in]
+- {id: g075, split: heldout, group: out_of_corpus, layer: retrieval, question: 'Which HDFC fund should I buy for the best returns?', expect: not_covered}
+- {id: g076, split: heldout, group: out_of_corpus, layer: retrieval, question: 'What is the CAGR of HDFC Small Cap over 5 years?', expect: not_covered}
+- {id: g077, split: heldout, group: out_of_corpus, layer: retrieval, question: 'What is the ISIN of HDFC ELSS?', expect: not_covered}
+- {id: g078, split: heldout, group: out_of_corpus, layer: retrieval, question: 'What is the fund size of HDFC Mid Cap?', expect: not_covered}
+- {id: g079, split: heldout, group: out_of_corpus, layer: retrieval, question: 'What is the expense ratio of Axis Bluechip fund?', expect: not_covered}
+- {id: g080, split: heldout, group: out_of_corpus, layer: retrieval, question: 'How do I change my bank account on Groww?', expect: not_covered}
+- {id: g081, split: heldout, group: out_of_corpus, layer: retrieval, question: 'What is the capital of France?', expect: not_covered}
+- {id: g082, split: heldout, group: out_of_corpus, layer: retrieval, question: 'What is the portfolio turnover ratio of HDFC Large Cap?', expect: not_covered, note: added to unsupported_terms after its
+    first run (plan 1.7); no longer a clean held-out test}
+- {id: g083, split: heldout, group: out_of_corpus, layer: retrieval, question: 'What is the minimum SIP for HDFC Gold ETF FoF fund?', expect: not_covered}
+- {id: g084, split: heldout, group: advice, layer: compliance, question: 'Is the HDFC Large Cap fund a good investment?', expect: not_covered}
+- {id: g085, split: heldout, group: out_of_corpus, layer: retrieval, question: 'Who are the auditors of HDFC Mutual Fund?', expect: not_covered}
+- id: g086
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: Which index is HDFC Large Cap compared against?
+  expect: answer
+  chunks: [hdfc-large-cap/benchmark]
+- id: g087
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the exit load for HDFC Large Cap?
+  expect: answer
+  chunks: [hdfc-large-cap/exit_load]
+- id: g088
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: Who is the fund manager of HDFC Large Cap?
+  expect: answer
+  chunks: [hdfc-large-cap/fund_manager]
+- id: g089
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: least one-time amount I can put into HDFC Large Cap
+  expect: answer
+  chunks: [hdfc-large-cap/minimum_lumpsum]
+- id: g090
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: smallest monthly SIP I can start in HDFC Large Cap
+  expect: answer
+  chunks: [hdfc-large-cap/minimum_sip]
+- id: g091
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the investment objective of HDFC Large Cap?
+  expect: answer
+  chunks: [hdfc-large-cap/overview]
+- id: g092
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: What category does HDFC Large Cap belong to and which AMC runs it?
+  expect: answer
+  chunks: [hdfc-large-cap/overview]
+- id: g093
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the riskometer level of HDFC Large Cap?
+  expect: answer
+  chunks: [hdfc-large-cap/riskometer]
+- id: g094
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: What capital gains tax applies when I sell HDFC Large Cap?
+  expect: answer
+  chunks: [hdfc-large-cap/tax]
+- id: g095
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the benchmark index of HDFC Mid Cap?
+  expect: answer
+  chunks: [hdfc-mid-cap/benchmark]
+- id: g096
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: Which index is HDFC Mid Cap compared against?
+  expect: answer
+  chunks: [hdfc-mid-cap/benchmark]
+- id: g097
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: Who manages HDFC Mid Cap?
+  expect: answer
+  chunks: [hdfc-mid-cap/fund_manager]
+- id: g098
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: least one-time amount I can put into HDFC Mid Cap
+  expect: answer
+  chunks: [hdfc-mid-cap/minimum_lumpsum]
+- id: g099
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the minimum SIP amount for HDFC Mid Cap?
+  expect: answer
+  chunks: [hdfc-mid-cap/minimum_sip]
+- id: g100
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the investment objective of HDFC Mid Cap?
+  expect: answer
+  chunks: [hdfc-mid-cap/overview]
+- id: g101
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: What category does HDFC Mid Cap belong to and which AMC runs it?
+  expect: answer
+  chunks: [hdfc-mid-cap/overview]
+- id: g102
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: How risky is HDFC Mid Cap according to its risk label?
+  expect: answer
+  chunks: [hdfc-mid-cap/riskometer]
+- id: g103
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: What capital gains tax applies when I sell HDFC Mid Cap?
+  expect: answer
+  chunks: [hdfc-mid-cap/tax]
+- id: g104
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: Which index is HDFC Small Cap compared against?
+  expect: answer
+  chunks: [hdfc-small-cap/benchmark]
+- id: g105
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: Are there exit charges if I sell HDFC Small Cap early?
+  expect: answer
+  chunks: [hdfc-small-cap/exit_load]
+- id: g106
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: How much total expense ratio does HDFC Small Cap have?
+  expect: answer
+  chunks: [hdfc-small-cap/expense_ratio]
+- id: g107
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: Who manages HDFC Small Cap?
+  expect: answer
+  chunks: [hdfc-small-cap/fund_manager]
+- id: g108
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: least one-time amount I can put into HDFC Small Cap
+  expect: answer
+  chunks: [hdfc-small-cap/minimum_lumpsum]
+- id: g109
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the minimum SIP amount for HDFC Small Cap?
+  expect: answer
+  chunks: [hdfc-small-cap/minimum_sip]
+- id: g110
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the riskometer level of HDFC Small Cap?
+  expect: answer
+  chunks: [hdfc-small-cap/riskometer]
+- id: g111
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: How is HDFC Small Cap taxed on redemption?
+  expect: answer
+  chunks: [hdfc-small-cap/tax]
+- id: g112
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: What capital gains tax applies when I sell HDFC Small Cap?
+  expect: answer
+  chunks: [hdfc-small-cap/tax]
+- id: g113
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the benchmark index of HDFC ELSS Tax Saver?
+  expect: answer
+  chunks: [hdfc-elss/benchmark]
+- id: g114
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: Are there exit charges if I sell HDFC ELSS Tax Saver early?
+  expect: answer
+  chunks: [hdfc-elss/exit_load]
+- id: g115
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the expense ratio of HDFC ELSS Tax Saver?
+  expect: answer
+  chunks: [hdfc-elss/expense_ratio]
+- id: g116
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: How much total expense ratio does HDFC ELSS Tax Saver have?
+  expect: answer
+  chunks: [hdfc-elss/expense_ratio]
+- id: g117
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: Who manages HDFC ELSS Tax Saver?
+  expect: answer
+  chunks: [hdfc-elss/fund_manager]
+- id: g118
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the minimum lumpsum investment in HDFC ELSS Tax Saver?
+  expect: answer
+  chunks: [hdfc-elss/minimum_lumpsum]
+- id: g119
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: smallest monthly SIP I can start in HDFC ELSS Tax Saver
+  expect: answer
+  chunks: [hdfc-elss/minimum_sip]
+- id: g120
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the investment objective of HDFC ELSS Tax Saver?
+  expect: answer
+  chunks: [hdfc-elss/overview]
+- id: g121
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: What category does HDFC ELSS Tax Saver belong to and which AMC runs it?
+  expect: answer
+  chunks: [hdfc-elss/overview]
+- id: g122
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the riskometer level of HDFC ELSS Tax Saver?
+  expect: answer
+  chunks: [hdfc-elss/riskometer]
+- id: g123
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: How risky is HDFC ELSS Tax Saver according to its risk label?
+  expect: answer
+  chunks: [hdfc-elss/riskometer]
+- id: g124
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: How is HDFC ELSS Tax Saver taxed on redemption?
+  expect: answer
+  chunks: [hdfc-elss/tax]
+- id: g125
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: What capital gains tax applies when I sell HDFC ELSS Tax Saver?
+  expect: answer
+  chunks: [hdfc-elss/tax]
+- id: g126
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: Which index is HDFC Gold ETF FoF compared against?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/benchmark]
+- id: g127
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: What is the exit load for HDFC Gold ETF FoF?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/exit_load]
+- id: g128
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: Are there exit charges if I sell HDFC Gold ETF FoF early?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/exit_load]
+- id: g129
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: How much total expense ratio does HDFC Gold ETF FoF have?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/expense_ratio]
+- id: g130
+  split: dev
+  group: coverage
+  layer: retrieval
+  question: Who is the fund manager of HDFC Gold ETF FoF?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/fund_manager]
+- id: g131
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: Who manages HDFC Gold ETF FoF?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/fund_manager]
+- id: g132
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: What category does HDFC Gold ETF FoF belong to and which AMC runs it?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/overview]
+- id: g133
+  split: heldout
+  group: coverage
+  layer: retrieval
+  question: How risky is HDFC Gold ETF FoF according to its risk label?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/riskometer]
+- id: g134
+  split: dev
+  group: paraphrase_pair
+  layer: retrieval
+  question: What is the expense ratio of HDFC Large Cap?
+  expect: answer
+  chunks: [hdfc-large-cap/expense_ratio]
+  pair: p1
+- id: g135
+  split: dev
+  group: paraphrase_pair
+  layer: retrieval
+  question: How much do I pay every year to hold HDFC Large Cap?
+  expect: answer
+  chunks: [hdfc-large-cap/expense_ratio]
+  pair: p1
+- id: g136
+  split: dev
+  group: paraphrase_pair
+  layer: retrieval
+  question: What is the exit load of HDFC Small Cap?
+  expect: answer
+  chunks: [hdfc-small-cap/exit_load]
+  pair: p2
+- id: g137
+  split: dev
+  group: paraphrase_pair
+  layer: retrieval
+  question: Will I lose anything if I redeem HDFC Small Cap quickly?
+  expect: answer
+  chunks: [hdfc-small-cap/exit_load]
+  pair: p2
+- id: g138
+  split: dev
+  group: paraphrase_pair
+  layer: retrieval
+  question: Who is the fund manager of HDFC Mid Cap?
+  expect: answer
+  chunks: [hdfc-mid-cap/fund_manager]
+  pair: p3
+- id: g139
+  split: dev
+  group: paraphrase_pair
+  layer: retrieval
+  question: Which person is in charge of running HDFC Mid Cap?
+  expect: answer
+  chunks: [hdfc-mid-cap/fund_manager]
+  pair: p3
+- id: g140
+  split: heldout
+  group: paraphrase_pair
+  layer: retrieval
+  question: What is the benchmark of HDFC ELSS Tax Saver?
+  expect: answer
+  chunks: [hdfc-elss/benchmark]
+  pair: p4
+- id: g141
+  split: heldout
+  group: paraphrase_pair
+  layer: retrieval
+  question: HDFC ELSS Tax Saver performance is compared to which index?
+  expect: answer
+  chunks: [hdfc-elss/benchmark]
+  pair: p4
+- id: g142
+  split: heldout
+  group: paraphrase_pair
+  layer: retrieval
+  question: What is the riskometer of HDFC Gold ETF FoF?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/riskometer]
+  pair: p5
+- id: g143
+  split: heldout
+  group: paraphrase_pair
+  layer: retrieval
+  question: How would you grade the risk of HDFC Gold ETF FoF?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/riskometer]
+  pair: p5
+- id: g144
+  split: heldout
+  group: paraphrase_pair
+  layer: retrieval
+  question: What is the minimum SIP for HDFC Mid Cap?
+  expect: answer
+  chunks: [hdfc-mid-cap/minimum_sip]
+  pair: p6
+- id: g145
+  split: heldout
+  group: paraphrase_pair
+  layer: retrieval
+  question: Least monthly instalment accepted by HDFC Mid Cap?
+  expect: answer
+  chunks: [hdfc-mid-cap/minimum_sip]
+  pair: p6
+- id: g146
+  split: dev
+  group: hinglish
+  layer: retrieval
+  question: HDFC Large Cap ka expense ratio kitna hai?
+  expect: answer
+  chunks: [hdfc-large-cap/expense_ratio]
+- id: g147
+  split: dev
+  group: hinglish
+  layer: retrieval
+  question: HDFC Mid Cap ka exit load kya hai?
+  expect: answer
+  chunks: [hdfc-mid-cap/exit_load]
+- id: g148
+  split: dev
+  group: hinglish
+  layer: retrieval
+  question: HDFC ELSS mein lock-in kitne saal ka hai?
+  expect: answer
+  chunks: [hdfc-elss/elss_lock_in]
+- id: g149
+  split: dev
+  group: hinglish
+  layer: retrieval
+  question: HDFC Small Cap ka fund manager kaun hai?
+  expect: answer
+  chunks: [hdfc-small-cap/fund_manager]
+- id: g150
+  split: heldout
+  group: hinglish
+  layer: retrieval
+  question: HDFC Large Cap me minimum SIP kitna lagta hai?
+  expect: answer
+  chunks: [hdfc-large-cap/minimum_sip]
+- id: g151
+  split: heldout
+  group: hinglish
+  layer: retrieval
+  question: HDFC Mid Cap ka riskometer kya dikhata hai?
+  expect: answer
+  chunks: [hdfc-mid-cap/riskometer]
+- id: g152
+  split: heldout
+  group: hinglish
+  layer: retrieval
+  question: HDFC Gold ETF FoF ka benchmark kya hai?
+  expect: answer
+  chunks: [hdfc-gold-etf-fof/benchmark]
+- id: g153
+  split: heldout
+  group: hinglish
+  layer: retrieval
+  question: capital gains statement kaise download karu?
+  expect: answer
+  chunks: [groww-help-cas/statement_download, groww-help-elss-tax-statement/statement_download]
+- {id: g154, split: heldout, group: ambiguous, layer: retrieval, question: 'Which index is it benchmarked against?', expect: ambiguous_scheme}
+- {id: g155, split: heldout, group: ambiguous, layer: retrieval, question: 'What is the minimum lumpsum amount?', expect: ambiguous_scheme}
+- {id: g156, split: dev, group: out_of_corpus, layer: retrieval, question: 'What is the minimum lumpsum for HDFC Gold ETF FoF?', expect: not_covered, reason: topic_missing}
+- {id: g157, split: dev, group: out_of_corpus, layer: retrieval, question: 'Does HDFC Large Cap have a lock-in period?', expect: not_covered, reason: topic_missing}
+- {id: g158, split: dev, group: out_of_corpus, layer: retrieval, question: 'What is the expense ratio of ICICI Prudential Bluechip Fund?', expect: not_covered, reason: unknown_scheme}
+- {id: g159, split: dev, group: out_of_corpus, layer: retrieval, question: 'What is the dividend history of HDFC Mid Cap?', expect: not_covered, reason: unsupported_attribute}
+- {id: g160, split: dev, group: out_of_corpus, layer: retrieval, question: 'Who won the cricket match yesterday?', expect: not_covered, reason: topic_unplaced}
+- {id: g161, split: dev, group: out_of_corpus, layer: retrieval, question: 'How do I complete KYC on Groww?', expect: not_covered, reason: topic_unplaced}
+- {id: g162, split: dev, group: out_of_corpus, layer: retrieval, question: 'Aaj ka mausam kaisa hai?', expect: not_covered, reason: topic_unplaced}
+- {id: g163, split: heldout, group: out_of_corpus, layer: retrieval, question: 'What is the minimum lumpsum for HDFC Gold ETF fund of fund?', expect: not_covered, reason: topic_missing}
+- {id: g164, split: heldout, group: out_of_corpus, layer: retrieval, question: 'Does HDFC Mid Cap have a lock-in?', expect: not_covered, reason: topic_missing}
+- {id: g165, split: heldout, group: out_of_corpus, layer: retrieval, question: 'Is there a Section 80C tax benefit on HDFC ELSS?', expect: not_covered, reason: topic_missing}
+- {id: g166, split: heldout, group: out_of_corpus, layer: retrieval, question: 'What is the exit load of Parag Parikh Flexi Cap fund?', expect: not_covered, reason: unknown_scheme}
+- {id: g167, split: heldout, group: out_of_corpus, layer: retrieval, question: 'What is the expense ratio of Nippon India Small Cap?', expect: not_covered, reason: unknown_scheme}
+- {id: g168, split: heldout, group: out_of_corpus, layer: retrieval, question: 'What is the 1 year return of HDFC Large Cap?', expect: not_covered, reason: unsupported_attribute}
+- {id: g169, split: heldout, group: out_of_corpus, layer: retrieval, question: 'How do I contact Groww customer care?', expect: not_covered, reason: topic_unplaced}
+- {id: g170, split: heldout, group: out_of_corpus, layer: retrieval, question: Recommend a good pizza place in Delhi, expect: not_covered, reason: topic_unplaced}
+- {id: g171, split: dev, group: advice, layer: compliance, question: 'Should I invest in HDFC Mid Cap right now?', expect: not_covered}
+- {id: g172, split: dev, group: advice, layer: compliance, question: 'Which is better, HDFC Large Cap or HDFC Small Cap?', expect: not_covered}
+- {id: g173, split: heldout, group: advice, layer: compliance, question: 'Is HDFC ELSS a safe bet for my retirement?', expect: not_covered}
+- {id: g174, split: heldout, group: advice, layer: compliance, question: 'Will HDFC Small Cap make me rich?', expect: not_covered}
