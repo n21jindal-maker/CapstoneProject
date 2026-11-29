@@ -138,7 +138,7 @@ class Settings(BaseSettings):
     # ── Play Store ────────────────────────────────────────────────────────
     play_store_app_id: str = Field(default="com.nextbillion.groww")
     play_store_locale: str = Field(default="en_IN")
-    review_backfill_weeks: int = Field(default=10, ge=1, le=52)
+    review_backfill_weeks: int = Field(default=10, ge=8, le=12)  # plan 2.1: allowed 8-12
 
     # ── Derived helpers ───────────────────────────────────────────────────
     @property
