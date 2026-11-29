@@ -1,0 +1,87 @@
+name: Weekly ingestion
+
+# Task 1.12. GitHub cron is UTC only: 02:30 UTC Monday = 08:00 IST Monday (IST is UTC+5:30, no DST),
+# one hour before the 09:00 IST weekly loop (task 2.13). GitHub may start scheduled runs a few minutes late.
+on:
+  schedule:
+    - cron: "30 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# Only one ingestion at a time; a manual run queues behind a scheduled one instead of racing it.
+concurrency:
+  group: weekly-ingestion
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      APP_ENV: development
+      HASH_SECRET: ci-only-not-a-real-secret
+      DATABASE_URL: sqlite+aiosqlite:///./data/groww_loop.db
+      CHROMA_PERSIST_DIR: ./chroma_db
+      EMBEDDING_CACHE_DIR: ./.model_cache
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install locked dependencies
+        run: |
+          python -m pip install uv==0.13.9
+          uv pip install --system -r requirements.lock
+          pip install -e . --no-deps
+
+      # The runner is wiped after every job, so the SQL store and the Chroma collection are restored
+      # from the previous run's cache. Diff-based re-embedding (task 1.4) needs them to know what changed.
+      # A new key per run saves fresh state; restore-keys picks the latest one.
+      - name: Restore corpus stores
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/groww_loop.db
+            chroma_db
+          key: corpus-stores-${{ github.run_id }}
+          restore-keys: corpus-stores-
+
+      - name: Restore embedding model cache
+        uses: actions/cache@v4
+        with:
+          path: .model_cache
+          key: bge-model-${{ hashFiles('requirements.lock') }}-199291fd
+
+      - name: Migrate database
+        run: |
+          mkdir -p data
+          python scripts/setup_db.py
+
+      - name: Run ingestion (scrape, parse, chunk, embed)
+        run: python scripts/run_ingestion.py --trigger ${{ github.event_name == 'schedule' && 'scheduled' || 'manual' }} --actor github-actions
+
+      # Saved even when ingestion reports failures: a partial run still advanced the corpus.
+      - name: Save corpus stores
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/groww_loop.db
+            chroma_db
+          key: corpus-stores-${{ github.run_id }}
+
+      # GitHub deletes caches unused for 7 days; the artifact is a 90-day backup of the same stores.
+      - name: Upload corpus backup
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: corpus-stores
+          path: |
+            data/groww_loop.db
+            chroma_db
+          retention-days: 90

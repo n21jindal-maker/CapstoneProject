@@ -7,12 +7,13 @@ honoured), parses, chunks, embeds with the local BGE model and stores the result
 real vector store (CHROMA_PERSIST_DIR / CHROMA_COLLECTION_NAME) and the SQL ``corpus_chunk``
 table.  Run it again to see the diff-based path: unchanged pages make no embedding calls.
 
-    python scripts/run_ingestion.py
+    python scripts/run_ingestion.py [--trigger scheduled|manual|catch_up]
 Prerequisite: python scripts/setup_db.py   (migrations applied)
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import sys
@@ -30,7 +31,7 @@ from src.ingestion.fetcher import PageFetcher  # noqa: E402
 from src.ingestion.pipeline import run_ingestion  # noqa: E402
 
 
-async def main() -> int:
+async def main(trigger: str, actor: str) -> int:
     registry = SourceRegistry()
     async with PageFetcher() as fetcher, AsyncSessionLocal() as session:
         try:
@@ -40,8 +41,8 @@ async def main() -> int:
                 fetcher=fetcher,
                 embedder=get_embedder(),
                 store=vector_store,
-                trigger="manual",
-                actor="scripts/run_ingestion.py",
+                trigger=trigger,  # type: ignore[arg-type]
+                actor=actor,
             )
         except PipelineBusy:
             print("Another ingestion run holds the lock.")
@@ -62,4 +63,8 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(asyncio.run(main()))
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    parser.add_argument("--trigger", choices=["scheduled", "manual", "catch_up"], default="manual")
+    parser.add_argument("--actor", default="scripts/run_ingestion.py")
+    args = parser.parse_args()
+    sys.exit(asyncio.run(main(args.trigger, args.actor)))
