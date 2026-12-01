@@ -17,16 +17,21 @@ from pydantic import BaseModel, Field, model_validator
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "theme_taxonomy.yaml"
 FEE_THEME = "fees_charges"
+OTHER_THEME = "other"
+GENERIC_THEME = "generic_feedback"  # praise and short sentiment: the clusterer pre-filter
 
 
 class Subtopic(BaseModel):
     keywords: list[str] = Field(default_factory=list)
+    description: str = ""  # shown to the clusterer's model
 
 
 class Theme(BaseModel):
     label: str
     description: str
     reportable: bool = True
+    #: Words that make even a very short review worth classifying (the clusterer pre-filter).
+    prefilter_keywords: list[str] = Field(default_factory=list)
     subtopics: dict[str, Subtopic]
 
 
@@ -34,11 +39,13 @@ class Taxonomy(BaseModel):
     version: int
     themes: dict[str, Theme]
     other_share_warning: float = Field(ge=0.0, le=1.0)
+    other_share_min_reviews: int = Field(default=10, ge=1)
 
     @model_validator(mode="after")
     def check_rules(self) -> Taxonomy:
-        if "other" not in self.themes or self.themes["other"].reportable:
-            raise ValueError("taxonomy needs a non-reportable 'other' theme")
+        for special in (OTHER_THEME, GENERIC_THEME):
+            if special not in self.themes or self.themes[special].reportable:
+                raise ValueError(f"taxonomy needs a non-reportable {special!r} theme")
         if len(self.reportable_themes) > 5:
             raise ValueError("at most 5 reportable themes (problem statement: ≤5 themes)")
         if FEE_THEME not in self.themes:

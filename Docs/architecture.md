@@ -157,16 +157,20 @@ The Clusterer, the Pattern Agent, the Signal Tracker and the canonical matcher m
 
 | `theme_id` | Covers | Subtopics (cluster key = `theme_id:subtopic`) |
 |---|---|---|
-| `onboarding_kyc` | Account opening, KYC verification, document upload | `general` |
-| `payments_sip` | SIP debits, mandates, payment failures, double debits | `general` |
-| `fees_charges` | Any fee or charge confusion | `exit_load`, `expense_ratio`, `stamp_duty`, `other_charges` |
-| `statements_tax` | Account statements, capital-gains reports, tax documents | `general` |
-| `withdrawals` | Redemptions, payout delays, withdrawal status | `general` |
-| `other` | Praise, rating-only reviews, unrelated app UX, unclassifiable | — (never reported as a theme) |
+| `fees_charges` | Any fee or charge: brokerage, platform or GST charges, exit load, expense ratio, stamp duty | `exit_load`, `expense_ratio`, `stamp_duty`, `brokerage`, `other_charges` |
+| `trading_investing` | Stocks, F&O, charts, orders, IPOs, trading tools and requests for them | `general` |
+| `app_performance` | Crashes, lag, bugs, login and authentication, notifications, UI problems | `general` |
+| `support_trust` | Customer care and tickets; fraud, scam, privacy and regulator complaints | `support`, `fraud_privacy` |
+| `account_money` | Account opening and KYC, SIP and payments, withdrawals and redemptions, statements and tax reports | `kyc`, `sip_payments`, `withdrawals`, `statements_tax` |
+| `other` | Substantive but fits no theme above | — (never reported as a theme) |
+| `generic_feedback` | Praise and short sentiment with no theme ("good", "nice app", emoji) | — (never reported as a theme) |
+
+**Version 2 (2026-11-29).** Built from 1,487 real Play Store reviews: the five mutual-fund themes of version 1 matched about 5% of them, because most real reviews are generic praise or about stock trading, app problems and support. The v1 areas (KYC, SIP and payments, withdrawals, statements and tax) are now `account_money` subtopics, so their cluster keys remain addressable. The Phase 4 support-signal mapping uses these keys.
 
 Rules:
 - The LLM **classifies** (exactly one `theme_id` + subtopic per review or question); **code counts**. Counts, top-3 selection and thresholds are never LLM judgements.
-- The five reportable themes satisfy the "≤5 themes" cap by construction. `other` is tracked; if it exceeds **30%** of a window, the run log raises a `taxonomy_review` warning, because new themes may be hiding there.
+- The five reportable themes satisfy the "≤5 themes" cap by construction. `other` is tracked; if it exceeds **30% of the substantive reviews** (everything that is not `generic_feedback`, and at least 10 of them), the run raises a `taxonomy_review` warning, because new themes may be hiding there. `generic_feedback` is kept out of the denominator: about two thirds of real reviews are generic praise, and counting them would raise the warning every week.
+- The Clusterer saves one label per review and taxonomy version (`review_label`), so previews and the final run reuse labels and the model sees each review once. Reviews under 4 words that name nothing from the taxonomy are labelled `generic_feedback` in code, without a model call.
 - Fee subtopics double as the `fee_topic` keys for fee explainers and canonical matching (§8.6). Each fee subtopic carries a keyword list used by the deterministic canonical matcher.
 - The taxonomy file carries a `version`. Changing it breaks week-on-week comparability, so the pulse states when the version changed.
 
@@ -772,7 +776,7 @@ After the three agents return (or time out), the Controller picks the draft type
 | 7 | Facts = `answered` and a canonical explainer matched | `canonical_answer` | Reuses the explainer's wording and citations; shows the explainer ID |
 | 8 | Facts = `answered` | `answer` | ≤3 sentences, one citation, last-checked date |
 
-**Routing note.** Team comes from `config/routing.yaml`, keyed by `theme_id` (e.g. `fees_charges` → Support · Fees, `payments_sip` → Payments Ops). Priority comes from Pattern: `rising` → **P1** (escalate, with product owner of the theme copied), `recurring` → **P2**, `one-off` → **P3**. If Pattern is `insufficient_data` or `unavailable`, priority defaults to P3 and the note says why. Any `rising` result alongside a closed-looking answer triggers the disagreement wording from §8.3.
+**Routing note.** Team comes from `config/routing.yaml`, keyed by `theme_id` (e.g. `fees_charges` → Support · Fees, `account_money` → Payments Ops, keyed by theme, with the subtopic available to refine it). Priority comes from Pattern: `rising` → **P1** (escalate, with product owner of the theme copied), `recurring` → **P2**, `one-off` → **P3**. If Pattern is `insufficient_data` or `unavailable`, priority defaults to P3 and the note says why. Any `rising` result alongside a closed-looking answer triggers the disagreement wording from §8.3.
 
 ### 8.5 Pattern Classification
 

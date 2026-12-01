@@ -3,56 +3,100 @@
 # the canonical-explainer matcher. Cluster key = "<theme_id>:<subtopic>".
 #
 # Bump `version` on any change: it breaks week-on-week comparability and the
-# pulse reports the change.
+# pulse reports the change. Saved review labels are keyed by version, so a bump
+# makes the clusterer label reviews again.
+#
+# Version 2 (2026-11-29, plan task 2.5): rebuilt from 1,487 real Play Store reviews.
+# The five MF-only themes of version 1 matched about 5% of real reviews; stock
+# trading, app problems and support complaints had no home. Still five reportable
+# themes (problem statement: at most 5). The v1 areas live on as `account_money`
+# subtopics, so their cluster keys remain addressable.
 
-version: 1
+version: 2
 
 themes:
-  onboarding_kyc:
-    label: "Onboarding & KYC"
-    description: "Account opening, KYC verification, document upload"
-    subtopics:
-      general: {}
-
-  payments_sip:
-    label: "Payments & SIP debits"
-    description: "SIP debits, mandates, payment failures, double debits"
-    subtopics:
-      general: {}
-
   fees_charges:
     label: "Fees & charges"
-    description: "Any fee or charge confusion"
+    description: "Any fee or charge: brokerage, platform or GST charges, exit load, expense ratio, stamp duty"
+    prefilter_keywords:
+      [charge, charges, fee, fees, brokerage, brokrage, gst, commission, hidden, expense, "exit load", "stamp duty"]
     subtopics:
       # `keywords` drive deterministic canonical matching (architecture §8.6).
-      # A subtopic with no keywords is never matched to a canonical explainer.
+      # A subtopic with no keywords is never matched to a canonical explainer, which is why
+      # `brokerage` (the real top fee complaint) has none: the corpus has no brokerage page.
       exit_load:
+        description: "exit load or redemption charge on a fund"
         keywords: ["exit load", "exit-load", "exit charge", "redemption charge"]
       expense_ratio:
+        description: "expense ratio or fund management charge"
         keywords: ["expense ratio", "total expense ratio", "ter", "fund management charge"]
       stamp_duty:
+        description: "stamp duty"
         keywords: ["stamp duty"]
+      brokerage:
+        description: "brokerage on stock, F&O or intraday trades"
+        keywords: []
       other_charges:
+        description: "any other fee: platform, GST, delayed payment, withdrawal charges"
         keywords: []
 
-  statements_tax:
-    label: "Statements & tax reports"
-    description: "Account statements, capital-gains reports, tax documents"
+  trading_investing:
+    label: "Trading & investing features"
+    description: "Stocks, F&O, charts, orders, IPOs, trading tools and requests for them"
+    prefilter_keywords:
+      [stock, stocks, trade, trades, trading, trader, "f&o", fno, option, options, future, futures, intraday, chart, charts, candle, ipo, demat, order, "stop loss", scalping, margin, mtf, commodity, nifty, "bar replay"]
     subtopics:
       general: {}
 
-  withdrawals:
-    label: "Withdrawals & redemptions"
-    description: "Redemptions, payout delays, withdrawal status"
+  app_performance:
+    label: "App performance & login"
+    description: "Crashes, lag, bugs, login and authentication, notifications, UI problems"
+    prefilter_keywords:
+      [crash, crashes, bug, lag, laggy, slow, hang, hangs, glitch, error, freeze, loading, server, login, "log in", "face unlock", fingerprint, notification]
     subtopics:
       general: {}
+
+  support_trust:
+    label: "Support & trust"
+    description: "Customer care and tickets; fraud, scam, privacy and regulator complaints"
+    prefilter_keywords:
+      [support, "customer care", "customer service", ticket, helpdesk, complaint, "no response", fraud, scam, cheat, fake, privacy, leak, hack, loot, sebi]
+    subtopics:
+      support:
+        description: "customer care, tickets, slow or missing replies"
+      fraud_privacy:
+        description: "fraud, scam, cheating, data leak, privacy, regulator complaints"
+
+  account_money:
+    label: "Account, payments & withdrawals"
+    description: "Account opening and KYC, SIP and payments, withdrawals and redemptions, statements and tax reports"
+    prefilter_keywords:
+      [kyc, "account opening", signup, "sign up", verification, aadhaar, sip, mandate, autopay, payment, upi, debit, debited, deducted, "add money", withdraw, withdrawal, withdrawals, redeem, redemption, payout, refund, settlement, statement, statements, tax, "capital gains", itr, "contract note"]
+    subtopics:
+      kyc:
+        description: "account opening, KYC, verification, documents"
+      sip_payments:
+        description: "SIP debits, mandates, payment failures, double debits, adding money"
+      withdrawals:
+        description: "withdrawals, redemptions, payout delays, refunds"
+      statements_tax:
+        description: "account statements, capital-gains reports, tax documents"
 
   other:
     label: "Other"
-    description: "Praise, rating-only reviews, unrelated app UX, unclassifiable"
+    description: "Substantive but fits no theme above"
     reportable: false
     subtopics:
       general: {}
 
-# Raise a `taxonomy_review` warning when this share of a window lands in `other`.
+  generic_feedback:
+    label: "Generic feedback"
+    description: "Praise or short sentiment with no theme: 'good', 'nice app', 'worst', emoji"
+    reportable: false
+    subtopics:
+      general: {}
+
+# Raise a `taxonomy_review` warning when this share of the SUBSTANTIVE reviews (everything that is
+# not `generic_feedback`) lands in `other`, once there are at least `other_share_min_reviews` of them.
 other_share_warning: 0.30
+other_share_min_reviews: 10

@@ -58,6 +58,9 @@ class Settings(BaseSettings):
 
     # ── Facts answer generator (task 1.8) ─────────────────────────────────
     facts_max_completion_tokens: int = Field(default=400, ge=50, le=2000)
+    # Review clusterer (task 2.5): reviews per model call, and the reply budget (the reply is one short line per review).
+    cluster_batch_size: int = Field(default=25, ge=1, le=100)
+    cluster_max_completion_tokens: int = Field(default=800, ge=100, le=4000)
     facts_timeout_seconds: float = Field(default=20.0, gt=0)  # arch §8.8 per-agent timeout
     facts_cache_size: int = Field(default=256, ge=0)
 

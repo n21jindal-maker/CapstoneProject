@@ -27,13 +27,27 @@ ROUTE = RoutingNote(team="Support · Fees", priority="P3", reason="one-off")
 
 
 class TestTaxonomy:
-    def test_five_reportable_themes_plus_other(self):
+    def test_five_reportable_themes_plus_other_and_generic_feedback(self):
         assert len(taxonomy.reportable_themes) == 5
+        assert taxonomy.version == 2
         assert "other" not in taxonomy.reportable_themes
+        assert "generic_feedback" not in taxonomy.reportable_themes
+
+    def test_the_v1_areas_are_account_money_subtopics(self):
+        for sub in ("kyc", "sip_payments", "withdrawals", "statements_tax"):
+            assert taxonomy.is_valid_cluster_key(f"account_money:{sub}")
+
+    def test_both_special_themes_are_required(self):
+        data = yaml.safe_load(DEFAULT_PATH.read_text(encoding="utf-8"))
+        del data["themes"]["generic_feedback"]
+        with pytest.raises(ValidationError, match="generic_feedback"):
+            Taxonomy.model_validate(data)
 
     def test_cluster_keys(self):
         assert taxonomy.is_valid_cluster_key("fees_charges:exit_load")
-        assert not taxonomy.is_valid_cluster_key("fees_charges:brokerage")
+        assert taxonomy.is_valid_cluster_key("fees_charges:brokerage")
+        assert not taxonomy.is_valid_cluster_key("fees_charges:made_up")
+        assert not taxonomy.is_valid_cluster_key("onboarding_kyc:general")  # a v1 theme
 
     @pytest.mark.parametrize(
         ("question", "expected"),
@@ -43,6 +57,7 @@ class TestTaxonomy:
             ("exit load and expense ratio both?", ["exit_load", "expense_ratio"]),
             ("How do I download my statement?", []),
             ("Is there a charge for SIP?", []),  # other_charges has no keywords
+            ("brokerage is too high", []),  # brokerage has none: the corpus has no brokerage page
             ("Can I enter later?", []),  # "ter" must match as a word only
         ],
     )

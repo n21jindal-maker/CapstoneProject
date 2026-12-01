@@ -206,6 +206,27 @@ class Theme(Base):
     )
 
 
+class ReviewLabel(Base):
+    """
+    The clusterer's label for one review under one taxonomy version (plan task 2.5).
+
+    A label belongs to the review, not to a window, so a Wednesday preview, a Thursday preview and
+    Monday's run all reuse it and the model is asked about each review once. The key includes the
+    taxonomy version: bumping the taxonomy makes the clusterer label reviews again.
+    """
+
+    __tablename__ = "review_label"
+
+    synthetic_review_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("review.synthetic_review_id"), primary_key=True
+    )
+    taxonomy_version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    theme_id: Mapped[str] = mapped_column(String(64), index=True)
+    subtopic: Mapped[str] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(String(16))  # prefilter | model
+    labelled_at: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
 class ThemeReview(Base):
     """Many-to-many join between Theme and Review."""
 

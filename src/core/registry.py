@@ -96,7 +96,7 @@ class SourceRegistry:
     def __init__(self, path: Path | None = None) -> None:
         self._path = path or settings.source_registry_path_obj
         self._config = self._load()
-        self._mtime = self._path.stat().st_mtime_ns
+        self._mtime = self._signature()
         log.info(
             "registry_loaded",
             path=str(self._path),
@@ -114,6 +114,12 @@ class SourceRegistry:
         config = RegistryConfig.model_validate(raw)
         return config
 
+    def _signature(self) -> tuple[int, int]:
+        """Modification time and size. The time alone can stay the same for two writes made within one
+        clock tick of the file system (coarse on Windows), and the second edit would be missed."""
+        st = self._path.stat()
+        return st.st_mtime_ns, st.st_size
+
     def reload_if_changed(self) -> bool:
         """
         Re-read the YAML if the file changed since it was loaded; True if it was reloaded.
@@ -123,7 +129,7 @@ class SourceRegistry:
         logged and the last good registry stays in force: answering never crashes on a typo.
         """
         try:
-            mtime = self._path.stat().st_mtime_ns
+            mtime = self._signature()
         except OSError:
             return False
         if mtime == self._mtime:
