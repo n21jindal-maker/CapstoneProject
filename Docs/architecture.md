@@ -1152,7 +1152,7 @@ refusal_links:              # the exact pages used in refusals (must be on refus
 | **Embeddings** | BGE **`BAAI/bge-base-en-v1.5`**, 768 dimensions, run locally in the app process with FastEmbed (ONNX Runtime, no PyTorch). Vectors are L2-normalised. Queries carry BGE's retrieval instruction; chunks do not (§6.1). The model revision is pinned and its files are cached on the persistent volume. There is **no fallback model** | `bge-small-en-v1.5` (384-d, about a third of the size, weaker: the lighter option if the host is too small); `bge-m3` (multilingual, 1024-d, much larger); Gemini `gemini-embedding-2` (previous choice); sentence-transformers runtime | **Changed 2026-11-24** (ADR-11, §18 decision 11). **Not yet in code:** `src/core/llm.py` still embeds through Gemini or OpenAI, and `EMBEDDING_MODEL` still names `gemini-embedding-2`, until task 1.3. Changing model or dimension means re-embedding everything; the model guard (§6.1) enforces it |
 | **LLM** | Gemini `gemini-3.6-flash` via the `google-genai` SDK; OpenAI fallback with its own model setting; mock provider for tests (never in production) | Claude, Llama | Previous `gemini-2.0-flash` was shut down 2026-06-01. Live check: `scripts/llm_smoke.py` |
 | **Scheduler** | APScheduler | Platform cron calling trigger endpoints (§11.4) | |
-| **Google Docs / Gmail** | Direct Google Workspace API (`google-api-python-client`) behind `GoogleWorkspaceClient`; OAuth token stored as JSON | Google Workspace MCP server | The problem statement says "via MCP" — ADR-7 and §18, decision 1 |
+| **Google Docs / Gmail** | **Workspace MCP server** (https://github.com/n21jindal-maker/MCP-Server, Node, SSE transport, deployed on Railway) called through `WorkspaceMcpClient` (`mcp` Python SDK); the Google OAuth token lives on that server | Direct Google API (the Phase 0 stub, removed) | The problem statement says "via MCP" — ADR-7, resolved 2026-12-03 |
 | **PII detection** | Custom regex module (`src/core/pii.py`) | Presidio, spaCy NER (supplemental) | |
 | **Logging** | structlog, routed through the PII filter | | |
 | **Retries** | tenacity — 3 attempts, exponential backoff | | |
@@ -1325,12 +1325,12 @@ flowchart LR
 **Rationale:** Replies are addressed to individual users and carry higher compliance risk. The pulse is an internal document that validators can fully check programmatically (length, format, citation count).
 **Consequences:** The weekly loop runs fully autonomously once triggered. The response loop always pauses at the human gate.
 
-### ADR-7: Google Docs / Gmail Behind One Interface (Transport Open)
+### ADR-7: Google Docs / Gmail Through the Workspace MCP Server
 
 **Context:** The problem statement says the pulse is written "via MCP". Phase 0 implemented the integration with the direct Google Workspace API.
-**Decision (provisional):** `GoogleWorkspaceClient.append_to_doc()` and `create_gmail_draft()` are the only entry points the weekly loop uses. The transport behind them is either the direct API (as built) or an MCP client talking to a Google Workspace MCP server.
-**Rationale:** The interface isolates the choice. The direct API is simplest to test and deploy; MCP may be needed to satisfy M2 literally.
-**Consequences:** Switching transports touches one module. **Status: open** — §18, decision 1.
+**Decision (2026-12-03):** the pulse is written through the Workspace MCP server (https://github.com/n21jindal-maker/MCP-Server). `WorkspaceMcpClient` (`src/mcp_integrations/workspace_mcp.py`) is the only way the weekly loop reaches Google; `DocsPublisher` (2.10) and `GmailPublisher` (2.11) are the only callers. The server exposes `google_docs_append` (append at the end of a Doc), `gmail_draft_email` and `gmail_send_email` over SSE (`GET /mcp/sse`, `POST /mcp/message`). **The client allowlists the first two; `gmail_send_email` is refused before any network call.** Google credentials live on the server (`GOOGLE_OAUTH_TOKEN` on Railway), not in this project.
+**Rationale:** The problem statement says "via MCP"; a separate server also keeps the Google token out of the app. The client runs one call at a time over its own SSE session, because the server keeps a single SSE transport.
+**Consequences:** (1) The server has **no tool to read a Doc**, so the §6.2 "marker already present" check cannot look in the Doc: idempotency rests on a stored record (`already_published`), and a timeout *after* an append was sent is `uncertain` and never retried blindly (a retry could duplicate the pulse). Adding a read tool to the server would let the marker check run for real (`marker_check` hook). (2) `MCP_SERVER_URL` must be the `/mcp/sse` URL of a running service. **Status: decided.**
 
 ### ADR-8: Fixed, Config-Driven Theme Taxonomy
 
@@ -1375,7 +1375,7 @@ These need an owner's call. Each has a recommendation and the phase by which it 
 
 | # | Decision | Options | Recommendation | Needed by |
 |---|---|---|---|---|
-| 1 | **Docs/Gmail transport** | Direct API (built) · MCP adapter | Keep the interface; add an MCP adapter if M2 grading requires literal MCP use | Phase 2 |
+| 1 | ~~**Docs/Gmail transport**~~ | — | **Resolved 2026-12-03:** the Workspace MCP server (ADR-7); the direct-API stub is removed | — |
 | 2 | **Frontend stack** | Jinja + HTMX on FastAPI · React/Next.js · Streamlit | Jinja + HTMX — one deployable, enough for the six views | Start of Phase 5 |
 | 3 | **Hosting & persistence** | Railway/Render with a persistent volume + platform cron · Cloud Run + Postgres + Cloud Scheduler | Railway or Render with a volume and platform cron (§11.4) | Phase 5 |
 | 4 | ~~**Gemini SDK & models**~~ | — | **Resolved 2026-11-21:** migrated to `google-genai`; `gemini-3.6-flash` + `gemini-embedding-2` (768). A live call is still needed to confirm. *The embedding part is superseded by decision 11 (2026-11-24).* | — |

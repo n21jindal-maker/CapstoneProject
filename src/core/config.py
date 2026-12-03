@@ -98,9 +98,12 @@ class Settings(BaseSettings):
         description="SQLAlchemy async database URL",
     )
 
-    # ── Google Workspace ──────────────────────────────────────────────────
-    google_credentials_file: str = Field(default="./credentials.json")
-    google_token_file: str = Field(default="./token.json")
+    # ── Google Workspace (through the MCP server, tasks 2.10 and 2.11) ────
+    # The Google credentials live on the MCP server, not here. The URL is the SSE endpoint of
+    # https://github.com/n21jindal-maker/MCP-Server, for example https://<app>.up.railway.app/mcp/sse
+    mcp_server_url: str = Field(default="", description="SSE endpoint of the Workspace MCP server")
+    mcp_connect_timeout_seconds: float = Field(default=20.0, gt=0)
+    mcp_call_timeout_seconds: float = Field(default=45.0, gt=0)
     google_docs_document_id: str = Field(default="", description="Target Google Doc ID")
     gmail_draft_to: str = Field(default="", description="Recipient for Gmail draft")
     gmail_draft_subject: str = Field(default="Weekly Groww Support & Product Pulse")
