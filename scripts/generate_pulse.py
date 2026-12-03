@@ -30,6 +30,7 @@ from src.core.db import Base, Review  # noqa: E402
 from src.weekly_loop.clusterer import ReviewClusterer  # noqa: E402
 from src.weekly_loop.pulse_generator import PulseGenerationFailed, PulseGenerator  # noqa: E402
 from src.weekly_loop.pulse_window import preview_window  # noqa: E402
+from src.weekly_loop.validators import Validators  # noqa: E402
 
 
 async def main(db: Path) -> int:
@@ -66,6 +67,11 @@ async def main(db: Path) -> int:
     )
     print(
         f"--- quote fallbacks {draft.quote_fallbacks}, themes without a quote {list(draft.themes_without_quote)}"
+    )
+    report = Validators().validate_pulse(draft, reviews)
+    print(
+        "--- validators: "
+        + ("all passed" if not report else "BLOCKED " + "; ".join(map(str, report)))
     )
     fee = result.top_fee_confusion
     if fee:

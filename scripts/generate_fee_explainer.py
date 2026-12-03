@@ -31,6 +31,7 @@ from src.core.taxonomy import FEE_THEME, taxonomy  # noqa: E402
 from src.weekly_loop.clusterer import FeeConfusion, ReviewClusterer  # noqa: E402
 from src.weekly_loop.fee_explainer import FeeExplainerGenerator  # noqa: E402
 from src.weekly_loop.pulse_window import preview_window  # noqa: E402
+from src.weekly_loop.validators import Validators  # noqa: E402
 
 
 async def top_fee(db: Path) -> FeeConfusion | None:
@@ -57,7 +58,7 @@ async def main(db: Path, topic: str | None) -> int:
     if topic:
         sub = taxonomy.themes[FEE_THEME].subtopics.get(topic)
         if sub is None:
-            print(f"Unknown fee topic {topic!r}; choose from {taxonomy.fee_topics()}")
+            print(f"Unknown fee topic {topic!r}; choose from {taxonomy.fee_topics}")
             return 1
         fee: FeeConfusion | None = FeeConfusion(topic, 0, (), bool(sub.keywords), {})
     else:
@@ -79,6 +80,11 @@ async def main(db: Path, topic: str | None) -> int:
         f"\n--- {len(e.bullets)} bullets (cap 6), model {e.model}, {e.tokens} tokens, prompt {e.prompt_version}"
     )
     print(f"--- fallback: {e.fallback_reason or 'none (model wording)'}")
+    found = Validators().validate_explainer(e)
+    print(
+        "--- validators: "
+        + ("all passed" if not found else "BLOCKED " + "; ".join(map(str, found)))
+    )
     return 0
 
 
