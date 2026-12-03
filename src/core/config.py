@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     pulse_llm_provider: Literal["", "gemini", "openai"] = Field(default="")
     pulse_llm_model: str = Field(default="")
     pulse_max_completion_tokens: int = Field(default=700, ge=100, le=4000)
+    # Fee explainer (task 2.8): room for at most 6 one-sentence bullets, reasoning models included.
+    fee_explainer_max_completion_tokens: int = Field(default=700, ge=100, le=4000)
 
     # ── OpenAI-compatible chat endpoint (task 1.8) ────────────────────────
     # Default: openai/gpt-oss-120b served by Groq, which is where the rate limits below come from.
