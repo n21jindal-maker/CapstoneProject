@@ -35,6 +35,12 @@ class Settings(BaseSettings):
     # the OpenAI-compatible one); set "openai" to use the OpenAI-compatible endpoint below.
     llm_provider: Literal["auto", "gemini", "openai"] = Field(default="auto")
 
+    # Weekly pulse generator (task 2.7). Empty = use LLM_PROVIDER like every other task. Set "gemini"
+    # (needs GEMINI_API_KEY; PULSE_LLM_MODEL overrides LLM_MODEL) or "openai" to give the pulse its own client.
+    pulse_llm_provider: Literal["", "gemini", "openai"] = Field(default="")
+    pulse_llm_model: str = Field(default="")
+    pulse_max_completion_tokens: int = Field(default=700, ge=100, le=4000)
+
     # ── OpenAI-compatible chat endpoint (task 1.8) ────────────────────────
     # Default: openai/gpt-oss-120b served by Groq, which is where the rate limits below come from.
     # For OpenAI itself set OPENAI_BASE_URL empty, OPENAI_LLM_MODEL=gpt-4o-mini and

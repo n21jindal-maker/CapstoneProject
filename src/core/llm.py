@@ -147,11 +147,11 @@ _retry = _make_retry()
 class _GeminiProvider:
     name = "gemini"
 
-    def __init__(self) -> None:
+    def __init__(self, model: str | None = None) -> None:
         if not _GEMINI_AVAILABLE:
             raise ImportError("google-genai is not installed.")
         self._client = genai.Client(api_key=settings.gemini_api_key)
-        self._model_name = settings.llm_model
+        self._model_name = model or settings.llm_model
         log.info("llm_provider_init", provider="gemini", model=self._model_name)
 
     @_retry
@@ -286,12 +286,24 @@ class _MockProvider:
 # ── Client factory ────────────────────────────────────────────────────────────
 
 
-def _build_provider() -> _GeminiProvider | _OpenAIProvider | _MockProvider:
-    if settings.llm_provider == "openai":
+def _build_provider(
+    provider: str | None = None, model: str | None = None
+) -> _GeminiProvider | _OpenAIProvider | _MockProvider:
+    """The provider for the app, or for one task: ``provider`` overrides ``LLM_PROVIDER``."""
+    choice = provider or settings.llm_provider
+    if provider:  # an explicit choice for one task never falls back to another vendor or the mock
+        if provider == "gemini":
+            if not (settings.gemini_api_key and _GEMINI_AVAILABLE):
+                raise RuntimeError("provider 'gemini' needs GEMINI_API_KEY and google-genai")
+            return _GeminiProvider(model)
+        if not (settings.openai_api_key and _OPENAI_AVAILABLE):
+            raise RuntimeError("provider 'openai' needs OPENAI_API_KEY and the openai package")
+        return _OpenAIProvider()
+    if choice == "openai":
         if not (settings.openai_api_key and _OPENAI_AVAILABLE):
             raise RuntimeError("LLM_PROVIDER=openai needs OPENAI_API_KEY and the openai package")
         return _OpenAIProvider()
-    if settings.llm_provider == "gemini":
+    if choice == "gemini":
         if not (settings.gemini_api_key and _GEMINI_AVAILABLE):
             raise RuntimeError("LLM_PROVIDER=gemini needs GEMINI_API_KEY and google-genai")
         return _GeminiProvider()
@@ -318,8 +330,8 @@ class LLMClient:
     rather than constructing this class directly.
     """
 
-    def __init__(self) -> None:
-        self._provider = _build_provider()
+    def __init__(self, provider: str | None = None, model: str | None = None) -> None:
+        self._provider = _build_provider(provider, model)
 
     async def generate(
         self,
@@ -363,3 +375,19 @@ class LLMClient:
 
 #: Module-level singleton — import and use this everywhere.
 llm_client = LLMClient()
+
+_task_clients: dict[str, LLMClient] = {}
+
+
+def llm_client_for(task: str) -> LLMClient:
+    """
+    The chat client for one task. ``pulse`` (task 2.7) can use its own provider through
+    ``PULSE_LLM_PROVIDER`` (and ``PULSE_LLM_MODEL`` for Gemini), for example to give the weekly pulse
+    its own rate-limit budget; with it unset, every task shares ``llm_client``.
+    """
+    provider = {"pulse": settings.pulse_llm_provider}.get(task, "")
+    if not provider:
+        return llm_client
+    if task not in _task_clients:
+        _task_clients[task] = LLMClient(provider, settings.pulse_llm_model or None)
+    return _task_clients[task]
