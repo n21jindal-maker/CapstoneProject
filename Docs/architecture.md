@@ -993,7 +993,7 @@ flowchart LR
 | Layer | Component | Notes |
 |---|---|---|
 | **Web server** | Application server (single deployable) | Serves the UI, exposes API endpoints for question submission, approval actions, and manual triggers. |
-| **Scheduler** | Cron / task scheduler | Triggers ingestion and weekly loop on schedule. Must support IST timezone. |
+| **Scheduler** | GitHub Actions cron (UTC; 03:30 UTC = 09:00 IST) | Triggers ingestion and weekly loop on schedule, plus `workflow_dispatch` for manual runs. IST is computed in code, not trusted from the cron string. |
 | **Vector store** | Embedding storage + similarity search | Stores corpus chunks with metadata. Supports upsert for diff-based re-embedding. |
 | **Metadata store** | Relational or document DB | Reviews, themes, pulses, drafts, agent logs, explainers, support signals. |
 | **MCP integrations** | Google Docs MCP, Gmail MCP | Append pulse to a Doc; create email draft. |
@@ -1005,6 +1005,7 @@ flowchart LR
 - **Ordering:** the weekly loop checks the latest ingestion run. If it is still running, it waits up to 30 minutes; if it failed or is missing, it proceeds with the existing corpus and records `stale_corpus` in its run summary. The explainer's last-checked dates make the staleness visible.
 - **Run locks:** a `PIPELINE_RUN` row with status `running` is the lock for its pipeline type (guarded by a unique partial index or a transaction). Scheduled and manual triggers share the same lock; a second trigger gets **409** (edge-cases 1.10, 2.23, 2.24, C.8). A `running` row older than 2 hours is marked `abandoned` and the lock released.
 - **Run statuses:** `running`, `succeeded`, `succeeded_with_failures`, `partially_published`, `blocked`, `failed`, `abandoned`, `missed`.
+- **Implementation on GitHub Actions (decided 2026-12-04, task 2.13):** ingestion and the weekly loop share one concurrency group, so they never overlap and the pulse waits for a running ingestion; the weekly workflow fires at 03:30, 06:30 and 09:30 UTC on Mondays and a gate script reads the database to decide between "done", "run" (`scheduled` or `catch_up`) and "missed"; the application database and Chroma store are restored from cache or from the last artifact and a missing state fails the run instead of starting empty (a lost database would backfill and append a duplicate pulse). The details are in the implementation plan, "Scheduler on GitHub Actions".
 - **Missed runs:** on startup the scheduler checks whether this week's scheduled run exists. If the scheduled time passed less than 6 hours ago, it runs once (`trigger = catch_up`); otherwise it records `missed` and raises an alert (edge-case 5.7).
 
 ### 11.4 Hosting Constraints
@@ -1151,7 +1152,7 @@ refusal_links:              # the exact pages used in refusals (must be on refus
 | **Metadata store** | SQLite via SQLAlchemy 2 async + aiosqlite; schema managed by Alembic (`migrations/`, batch mode, named constraints) | PostgreSQL (production; §11.4) | |
 | **Embeddings** | BGE **`BAAI/bge-base-en-v1.5`**, 768 dimensions, run locally in the app process with FastEmbed (ONNX Runtime, no PyTorch). Vectors are L2-normalised. Queries carry BGE's retrieval instruction; chunks do not (§6.1). The model revision is pinned and its files are cached on the persistent volume. There is **no fallback model** | `bge-small-en-v1.5` (384-d, about a third of the size, weaker: the lighter option if the host is too small); `bge-m3` (multilingual, 1024-d, much larger); Gemini `gemini-embedding-2` (previous choice); sentence-transformers runtime | **Changed 2026-11-24** (ADR-11, §18 decision 11). **Not yet in code:** `src/core/llm.py` still embeds through Gemini or OpenAI, and `EMBEDDING_MODEL` still names `gemini-embedding-2`, until task 1.3. Changing model or dimension means re-embedding everything; the model guard (§6.1) enforces it |
 | **LLM** | Gemini `gemini-3.6-flash` via the `google-genai` SDK; OpenAI fallback with its own model setting; mock provider for tests (never in production) | Claude, Llama | Previous `gemini-2.0-flash` was shut down 2026-06-01. Live check: `scripts/llm_smoke.py` |
-| **Scheduler** | APScheduler | Platform cron calling trigger endpoints (§11.4) | |
+| **Scheduler** | **GitHub Actions** cron and `workflow_dispatch`, with a gate script for catch-up | APScheduler in process; platform cron calling trigger endpoints (§11.4) | **Decided 2026-12-04** for tasks 1.12 and 2.13; a Phase 5 host (5.11) may replace it |
 | **Google Docs / Gmail** | **Workspace MCP server** (https://github.com/n21jindal-maker/MCP-Server, Node, SSE transport, deployed on Railway) called through `WorkspaceMcpClient` (`mcp` Python SDK); the Google OAuth token lives on that server | Direct Google API (the Phase 0 stub, removed) | The problem statement says "via MCP" — ADR-7, resolved 2026-12-03 |
 | **PII detection** | Custom regex module (`src/core/pii.py`) | Presidio, spaCy NER (supplemental) | |
 | **Logging** | structlog, routed through the PII filter | | |
