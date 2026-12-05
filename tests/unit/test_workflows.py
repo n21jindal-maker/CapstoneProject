@@ -188,3 +188,19 @@ class TestWeeklyJob:
 
     def test_it_can_read_artifacts_but_not_write_the_repo(self, weekly):
         assert weekly["permissions"] == {"contents": "read", "actions": "read"}
+
+
+class TestManualDispatchInput:
+    def test_a_dispatch_defaults_to_the_safe_preview(self, weekly):
+        trigger = triggers(weekly)["workflow_dispatch"]["inputs"]["trigger"]
+        assert trigger["type"] == "choice" and trigger["options"] == ["manual", "catch_up"]
+        assert trigger["default"] == "manual"  # publishing a missed week must be chosen on purpose
+
+    def test_the_gate_receives_the_choice(self, weekly):
+        gate = step(weekly, "Gate")
+        assert gate["env"]["DISPATCH_TRIGGER"] == "${{ inputs.trigger }}"
+        assert '--dispatch-trigger "$DISPATCH_TRIGGER"' in gate["run"]
+
+    def test_the_runner_accepts_every_trigger_the_gate_can_return(self):
+        run_weekly = (ROOT / "scripts" / "run_weekly.py").read_text(encoding="utf-8")
+        assert '"scheduled", "catch_up", "manual"' in run_weekly

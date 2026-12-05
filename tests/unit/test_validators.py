@@ -364,3 +364,130 @@ def test_extractive_fallback_bullets_pass(v):
     chunks = v._store.collection.get(ids=["c1", "c2"], include=["documents"])
     bullets = tuple(chunks["documents"])
     assert v.validate_explainer(_explainer(bullets=bullets)) == []
+
+
+class TestTrends:
+    """The week-on-week wording must come from the stored comparison, and the baseline must be marked."""
+
+    @staticmethod
+    def compared(*pairs):
+        from src.weekly_loop.trends import ThemeTrend, TrendReport
+
+        themes = tuple(
+            ThemeTrend(tid, tid, 2, 0.2, 1, 0.1, delta, direction)
+            for tid, direction, delta in pairs
+        )
+        return TrendReport("compared", themes, previous_pulse_id="p")
+
+    @staticmethod
+    def with_phrases(text: str, **phrase_by_label) -> str:
+        for label, phrase in phrase_by_label.items():
+            line = next(
+                ln
+                for ln in text.splitlines()
+                if label.replace("_", " ") in ln and "reviews (" in ln
+            )
+            text = text.replace(line, f"{line}, {phrase}")
+        return text
+
+    def test_matching_phrases_pass(self, v):
+        trends = self.compared(("fees_charges", "up", 3.0))
+        text = _text().replace(
+            "(1 rated 1-2 stars)", "(1 rated 1-2 stars), up 3.0 pts vs last pulse", 1
+        )
+        assert v.validate_pulse(_draft(text=text, trends=trends), REVIEW_ROWS) == []
+
+    def test_a_phrase_missing_from_the_text(self, v):
+        trends = self.compared(("fees_charges", "up", 3.0))
+        out = codes(v.validate_pulse(_draft(trends=trends), REVIEW_ROWS))
+        assert "trend_not_in_text" in out
+
+    def test_a_dropped_trend_is_excused_when_the_draft_says_so(self, v):
+        trends = self.compared(("fees_charges", "up", 3.0))
+        assert v.validate_pulse(_draft(trends=trends, left_out=("trend",)), REVIEW_ROWS) == []
+
+    def test_a_phrase_with_a_different_number_than_the_comparison(self, v):
+        trends = self.compared(("fees_charges", "up", 3.0))
+        text = _text().replace(
+            "(1 rated 1-2 stars)", "(1 rated 1-2 stars), up 9.9 pts vs last pulse", 1
+        )
+        assert "trend_not_in_text" in codes(
+            v.validate_pulse(_draft(text=text, trends=trends), REVIEW_ROWS)
+        )
+
+    def test_text_that_compares_weeks_without_a_comparison(self, v):
+        text = _text().replace(
+            "(1 rated 1-2 stars)", "(1 rated 1-2 stars), up 3.0 pts vs last pulse", 1
+        )
+        assert "trend_unsupported" in codes(v.validate_pulse(_draft(text=text), REVIEW_ROWS))
+        from src.weekly_loop.trends import TrendReport
+
+        baseline = TrendReport("baseline")
+        out = codes(
+            v.validate_pulse(
+                _draft(
+                    text=text + "\n\nBaseline week: no earlier pulse to compare with.",
+                    trends=baseline,
+                ),
+                REVIEW_ROWS,
+            )
+        )
+        assert "trend_unsupported" in out  # a baseline has nothing to compare
+
+    def test_a_baseline_must_be_marked(self, v):
+        from src.weekly_loop.trends import BASELINE_NOTE, TrendReport
+
+        baseline = TrendReport("baseline")
+        assert "baseline_note_missing" in codes(
+            v.validate_pulse(_draft(trends=baseline), REVIEW_ROWS)
+        )
+        marked = _draft(text=_text() + "\n\n" + BASELINE_NOTE, trends=baseline)
+        assert v.validate_pulse(marked, REVIEW_ROWS) == []
+        assert (
+            v.validate_pulse(_draft(trends=baseline, left_out=("baseline_note",)), REVIEW_ROWS)
+            == []
+        )
+
+    def test_a_trend_for_a_theme_the_pulse_does_not_report(self, v):
+        trends = self.compared(("app_performance", "up", 3.0))
+        assert "trend_theme_not_reported" in codes(
+            v.validate_pulse(_draft(trends=trends, left_out=("trend",)), REVIEW_ROWS)
+        )
+
+
+class TestReviewIdsAreNotPii:
+    """A random review ID can end in twelve digits, which looks like an Aadhaar number (found live)."""
+
+    ID = "rev-8fd377c6-eac5-407c-bb02-670232600201"
+
+    def _cited(self, review_text: str):
+        theme_review = (replace(THEMES[0], review_ids=("rev-a", "rev-d", self.ID)),) + THEMES[1:]
+        rows = [
+            *REVIEW_ROWS,
+            SimpleNamespace(synthetic_review_id=self.ID, text_redacted=review_text),
+        ]
+        quote = Quote("fees_charges", self.ID, review_text, 1)
+        quotes = (quote,) + QUOTES[1:]
+        themes = (replace(theme_review[0], count=3),) + theme_review[1:]
+        draft = _draft(text=_text(themes, quotes, ACTIONS), themes=themes, quotes=quotes)
+        return draft, rows
+
+    def test_an_id_ending_in_twelve_digits_does_not_block_a_clean_pulse(self, v):
+        draft, rows = self._cited(
+            "they charge too much compared to other apps and the fees confuse me"
+        )
+        assert self.ID in draft.text
+        assert v.validate_pulse(draft, rows) == []
+
+    def test_the_quote_text_is_still_scanned(self, v):
+        draft, rows = self._cited(
+            "they charge too much, call me on 9876543210 about the fees today"
+        )
+        assert "pii_found" in codes(v.validate_pulse(draft, rows))
+
+    def test_twelve_digits_elsewhere_in_the_text_are_still_flagged(self, v):
+        draft, rows = self._cited(
+            "they charge too much compared to other apps and the fees confuse me"
+        )
+        bad = replace(draft, text=draft.text + "\nref 670232600201")
+        assert "pii_found" in codes(v.validate_pulse(bad, rows))

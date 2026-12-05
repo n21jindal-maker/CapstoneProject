@@ -164,3 +164,43 @@ class TestManualDispatch:
         await add_run(db_session, "succeeded", at(minutes=2))
         d = await decide(db_session, at(days=1), event="workflow_dispatch")
         assert (d.action, d.reason) == ("skip", "already_done")
+
+
+class TestManualPreviewDispatch:
+    """workflow_dispatch with trigger=manual is a preview: it claims and publishes nothing (task 2.14)."""
+
+    async def test_a_preview_runs_when_nothing_has_happened(self, db_session):
+        d = await decide(
+            db_session, at(days=2), event="workflow_dispatch", dispatch_trigger="manual"
+        )
+        assert (d.action, d.trigger, d.reason) == ("run", "manual", "manual_preview")
+
+    @pytest.mark.parametrize(
+        "status", ["succeeded", "partially_published", "blocked", "missed", "failed"]
+    )
+    async def test_a_preview_is_allowed_whatever_state_the_week_is_in(self, db_session, status):
+        await add_run(db_session, status, at(minutes=2))
+        d = await decide(
+            db_session, at(days=1), event="workflow_dispatch", dispatch_trigger="manual"
+        )
+        assert (d.action, d.trigger) == ("run", "manual")
+
+    async def test_a_preview_never_runs_beside_another_run(self, db_session):
+        await add_run(db_session, "running", at(minutes=2))
+        d = await decide(
+            db_session, at(days=1), event="workflow_dispatch", dispatch_trigger="manual"
+        )
+        assert (d.action, d.reason) == ("skip", "another_run_in_progress")
+
+    async def test_catch_up_dispatch_is_unchanged(self, db_session):
+        await add_run(db_session, "succeeded", at(minutes=2))
+        d = await decide(
+            db_session, at(days=1), event="workflow_dispatch", dispatch_trigger="catch_up"
+        )
+        assert (d.action, d.reason) == ("skip", "already_done")
+
+    async def test_a_scheduled_hit_never_becomes_a_preview(self, db_session):
+        d = await decide(
+            db_session, at(minutes=5), event="schedule", cron=FIRST, dispatch_trigger="manual"
+        )
+        assert d.trigger == "scheduled"

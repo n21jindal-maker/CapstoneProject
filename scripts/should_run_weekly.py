@@ -7,7 +7,7 @@ database, decides ``run`` / ``skip`` / ``missed`` and, for ``missed``, records a
 error alert. It prints the decision and, with --output (the $GITHUB_OUTPUT file), writes
 
     action=run|skip|missed
-    trigger=scheduled|catch_up      (only for run)
+    trigger=scheduled|catch_up|manual   (only for run)
     reason=<code>
 
 It always exits 0: the workflow reads the outputs, saves the state and only then fails a missed week.
@@ -35,11 +35,19 @@ from src.core.runs import record_missed  # noqa: E402
 from src.weekly_loop.schedule_gate import decide  # noqa: E402
 
 
-async def main(event: str, cron: str | None, output: Path | None) -> int:
+async def main(
+    event: str, cron: str | None, output: Path | None, dispatch_trigger: str | None
+) -> int:
     engine = create_async_engine(settings.database_url)
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
-            decision = await decide(session, system_clock.now(), event=event, cron=cron)
+            decision = await decide(
+                session,
+                system_clock.now(),
+                event=event,
+                cron=cron,
+                dispatch_trigger=dispatch_trigger or None,
+            )
             if decision.action == "missed":
                 await record_missed(session, "weekly_loop", decision.reference)
     finally:
@@ -59,5 +67,8 @@ if __name__ == "__main__":
     ap.add_argument("--event", required=True, help="schedule or workflow_dispatch")
     ap.add_argument("--cron", help="the cron expression that fired (github.event.schedule)")
     ap.add_argument("--output", type=Path, help="the $GITHUB_OUTPUT file")
+    ap.add_argument(
+        "--dispatch-trigger", help="for workflow_dispatch: manual (preview) or catch_up"
+    )
     args = ap.parse_args()
-    sys.exit(asyncio.run(main(args.event, args.cron, args.output)))
+    sys.exit(asyncio.run(main(args.event, args.cron, args.output, args.dispatch_trigger)))

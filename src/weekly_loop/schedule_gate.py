@@ -19,8 +19,9 @@ Rules, for "this week" = since the latest Monday 09:00 IST at or before *now*:
   ``catch_up`` for the others. A ``failed`` run (for example an unfinished labelling run after a rate
   limit, whose labels are saved) is retried this way.
 * After 6 hours it is **missed**: the caller records a ``missed`` run and an alert (``record_missed``).
-* A manual dispatch (``workflow_dispatch``) is an operator publishing a week that did not complete: it
-  runs as ``catch_up`` at any time unless the week is already done.
+* A manual dispatch (``workflow_dispatch``) has two forms. ``manual`` is a **preview** (task 2.14): it
+  claims and publishes nothing, so it runs at any time unless another run is in progress. ``catch_up`` is
+  an operator publishing a week that did not complete: it runs at any time unless the week is already done.
 
 The first cron is recognised by its string, not by the clock, because GitHub's start time drifts.
 """
@@ -50,7 +51,7 @@ class GateDecision:
     action: Action
     reason: str
     reference: datetime  # this week's Monday 09:00 IST, in UTC
-    trigger: Literal["scheduled", "catch_up"] | None = None
+    trigger: Literal["scheduled", "catch_up", "manual"] | None = None
 
 
 def weekly_reference(now: datetime) -> datetime:
@@ -71,6 +72,7 @@ async def decide(
     *,
     event: str,
     cron: str | None = None,
+    dispatch_trigger: str | None = None,
 ) -> GateDecision:
     reference = weekly_reference(now)
     rows = await session.execute(
@@ -82,6 +84,9 @@ async def decide(
 
     if "running" in statuses:
         return GateDecision("skip", "another_run_in_progress", reference)
+    if event == "workflow_dispatch" and dispatch_trigger == "manual":
+        # A preview claims and publishes nothing, so it is allowed at any time, finished week or not.
+        return GateDecision("run", "manual_preview", reference, "manual")
     if statuses & DONE_STATUSES:
         return GateDecision("skip", "already_done", reference)
     if "missed" in statuses:

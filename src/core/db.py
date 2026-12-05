@@ -239,6 +239,8 @@ class ThemeReview(Base):
     synthetic_review_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("review.synthetic_review_id"), primary_key=True
     )
+    #: The fee/other subtopic the review was labelled with (taxonomy §4.4), for per-subtopic counts.
+    subtopic: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     theme_obj: Mapped[Theme] = relationship("Theme", back_populates="review_links")
     review_obj: Mapped[Review] = relationship("Review", back_populates="theme_links")
@@ -250,9 +252,17 @@ class Pulse(Base):
     __tablename__ = "pulse"
 
     pulse_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
-    pulse_window_id: Mapped[str] = mapped_column(
-        String(64), ForeignKey("pulse_window.pulse_window_id"), unique=True
+    # NULL for a preview (task 2.14): a manual run claims no window. A real pulse has exactly one.
+    pulse_window_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("pulse_window.pulse_window_id"), unique=True, nullable=True
     )
+    #: preview (manual run, nothing claimed or published) | validated (stored, Google steps pending)
+    #: | published | partially_published. A blocked run stores no pulse.
+    status: Mapped[str] = mapped_column(String(24), default="validated", server_default="validated")
+    #: The taxonomy version the themes were counted under; trends compare only equal versions (2.15).
+    taxonomy_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: The week-on-week comparison as JSON (``TrendReport.to_json``): baseline, compared or not comparable.
+    trend_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     content: Mapped[str] = mapped_column(Text)
     word_count: Mapped[int] = mapped_column(Integer)
     doc_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
@@ -260,7 +270,9 @@ class Pulse(Base):
     generated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
-    pulse_window_obj: Mapped[PulseWindow] = relationship("PulseWindow", back_populates="pulse")
+    pulse_window_obj: Mapped[PulseWindow | None] = relationship(
+        "PulseWindow", back_populates="pulse"
+    )
 
 
 class FeeExplainer(Base):
@@ -269,6 +281,10 @@ class FeeExplainer(Base):
     __tablename__ = "fee_explainer"
 
     explainer_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
+    #: The pulse this explainer was written for (a preview's explainer is never canonical).
+    pulse_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("pulse.pulse_id"), nullable=True
+    )
     fee_topic: Mapped[str] = mapped_column(String(256), index=True)
     content: Mapped[str] = mapped_column(Text)
     bullet_count: Mapped[int] = mapped_column(Integer)

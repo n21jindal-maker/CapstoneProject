@@ -44,6 +44,7 @@ from src.core.pii import PIIRedactor, pii_redactor
 from src.core.rate_limit import LLMBudgetExceeded
 from src.core.taxonomy import Taxonomy, taxonomy
 from src.weekly_loop.clusterer import ClusterResult, ThemeCluster
+from src.weekly_loop.trends import BASELINE_NOTE, TrendReport, trend_phrase
 
 log = get_logger(__name__)
 
@@ -136,6 +137,7 @@ class PulseDraft:
     )
     themes_without_quote: tuple[str, ...] = ()  # no eligible review: reported as-is, never padded
     left_out: tuple[str, ...] = field(default_factory=tuple)  # optional parts that did not fit
+    trends: TrendReport | None = None  # week-on-week comparison (task 2.15)
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -321,6 +323,7 @@ class PulseGenerator:
         *,
         previous_taxonomy_version: int | None = None,
         support_signals: Sequence[SupportSignal] = (),
+        trends: TrendReport | None = None,
     ) -> PulseDraft:
         """
         *window* is a ``ClaimedWindow`` or ``WindowPreview`` (task 2.4): it supplies the window dates,
@@ -394,6 +397,7 @@ class PulseGenerator:
         draft = self._assemble(
             result, themes, tuple(quotes), ideas, window, previous_taxonomy_version, tuple(support_signals),
             model=model, tokens=tokens, fallbacks=fallbacks, without_quote=tuple(without_quote),
+            trends=trends,
         )  # fmt: skip
         log.info("pulse_generated", category="weekly_loop", **draft.summary())
         return draft
@@ -401,28 +405,43 @@ class PulseGenerator:
     # ── Assembly (code) ────────────────────────────────────────────────────────
 
     def _assemble(
-        self, result, themes, quotes, ideas, window, previous_version, signals, *, model, tokens, fallbacks, without_quote
+        self, result, themes, quotes, ideas, window, previous_version, signals, *, model, tokens, fallbacks, without_quote, trends=None
     ) -> PulseDraft:  # fmt: skip
         label = {t.theme_id: t.label for t in themes}
         header = f"Weekly Pulse: {_fmt(window.window_start)} to {_fmt(window.window_end)} (IST), {window.review_count} new reviews"
         if window.first_review_date and window.last_review_date:
             header += f", dated {_fmt(window.first_review_date)} to {_fmt(window.last_review_date)}"
-        lines = [header, "", "Top themes"]
-        lines += [
-            f"{t.rank}. {t.label}: {t.count} reviews ({t.low_rated} rated 1-2 stars)"
-            for t in themes
-        ]
-        if quotes:
-            lines += ["", "What users said"]
-            lines += [f"“{q.text}” ({label[q.theme_id]}, {q.synthetic_review_id})" for q in quotes]
-        lines += ["", "Action ideas"] + [f"- {a.text}" for a in ideas]
-        text = "\n".join(lines)
+        trend_of = trends.by_theme() if trends is not None and trends.status == "compared" else {}
+
+        def build(with_trend: bool) -> str:
+            lines = [header, "", "Top themes"]
+            for t in themes:
+                line = f"{t.rank}. {t.label}: {t.count} reviews ({t.low_rated} rated 1-2 stars)"
+                phrase = trend_phrase(trend_of.get(t.theme_id)) if with_trend else None
+                lines.append(f"{line}, {phrase}" if phrase else line)
+            if quotes:
+                lines += ["", "What users said"]
+                lines += [
+                    f"“{q.text}” ({label[q.theme_id]}, {q.synthetic_review_id})" for q in quotes
+                ]
+            lines += ["", "Action ideas"] + [f"- {a.text}" for a in ideas]
+            return "\n".join(lines)
+
+        left_out: list[str] = []
+        text = build(True)  # the week-on-week wording is optional: kept only while the cap holds
+        if count_words(text) > MAX_WORDS and trend_of:
+            text = build(False)
+            left_out.append("trend")
         if count_words(text) > MAX_WORDS:
             raise PulseGenerationFailed(
                 f"required parts are {count_words(text)} words, over {MAX_WORDS}"
             )
+        if trends is not None and trends.baseline:
+            if count_words(text + "\n\n" + BASELINE_NOTE) <= MAX_WORDS:
+                text += "\n\n" + BASELINE_NOTE
+            else:
+                left_out.append("baseline_note")
 
-        left_out: list[str] = []
         note = None
         if previous_version is not None and previous_version != result.taxonomy_version:
             note = (
@@ -469,4 +488,5 @@ class PulseGenerator:
             quote_fallbacks=fallbacks,
             themes_without_quote=without_quote,
             left_out=tuple(left_out),
+            trends=trends,
         )

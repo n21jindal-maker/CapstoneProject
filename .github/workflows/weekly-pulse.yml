@@ -11,6 +11,11 @@ on:
     - cron: "30 9 * * 1" # 15:00 IST  missed check (+6 h)
   workflow_dispatch:
     inputs:
+      trigger:
+        description: "manual = mid-week preview (claims and publishes nothing); catch_up = publish a week that did not complete"
+        type: choice
+        options: [manual, catch_up]
+        default: manual
       allow_fresh_state:
         description: "Start from an empty database when no saved state exists (first run only)"
         type: boolean
@@ -106,7 +111,8 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           CRON: ${{ github.event.schedule }}
-        run: python scripts/should_run_weekly.py --event "$EVENT_NAME" --cron "$CRON" --output "$GITHUB_OUTPUT"
+          DISPATCH_TRIGGER: ${{ inputs.trigger }}
+        run: python scripts/should_run_weekly.py --event "$EVENT_NAME" --cron "$CRON" --dispatch-trigger "$DISPATCH_TRIGGER" --output "$GITHUB_OUTPUT"
 
       - name: Explain a skipped hit
         if: steps.gate.outputs.action == 'skip'
@@ -114,7 +120,7 @@ jobs:
           REASON: ${{ steps.gate.outputs.reason }}
         run: echo "Nothing to do this time ($REASON)." | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # Exit code 3 = anything but published (blocked, partially published, failed): the red job and
+      # Exit code 3 = anything but published or preview (blocked, partially published, failed): the red job and
       # GitHub's failed-run email are the alert, because ALERT rows live in the saved database.
       - name: Run the weekly loop
         if: steps.gate.outputs.action == 'run'

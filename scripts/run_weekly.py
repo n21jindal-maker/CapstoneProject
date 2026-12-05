@@ -10,7 +10,8 @@ MCP server (never sends mail). With MCP_SERVER_URL empty nothing reaches Google 
     python scripts/run_weekly.py --db data/trial.db           # a scratch database: safe to try
     python scripts/run_weekly.py --confirm                    # the app database (real, claims reviews)
 
-Manual mid-week previews (claim nothing, publish nothing) are task 2.14.
+A ``--trigger manual`` run is a PREVIEW (task 2.14): the whole pipeline, but it claims no review and
+publishes nothing; read it with scripts/show_preview.py.
 """
 
 from __future__ import annotations
@@ -57,13 +58,13 @@ async def main(db: Path | None, trigger: str, confirm: bool, summary_file: Path 
     if summary_file:  # GitHub's $GITHUB_STEP_SUMMARY: counts and codes only, never review text
         with summary_file.open("a", encoding="utf-8") as fh:
             fh.write(f"### Weekly pulse: {result.outcome}\n\n```json\n{text}\n```\n")
-    return 0 if result.outcome == "published" else 3
+    return 0 if result.outcome in ("published", "preview") else 3
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     ap.add_argument("--db", type=Path, help="scratch SQLite file instead of the app database")
-    ap.add_argument("--trigger", choices=["scheduled", "catch_up"], default="scheduled")
+    ap.add_argument("--trigger", choices=["scheduled", "catch_up", "manual"], default="scheduled")
     ap.add_argument("--confirm", action="store_true", help="allow running against the app database")
     ap.add_argument(
         "--summary-file", type=Path, help="append the run summary here (GitHub step summary)"

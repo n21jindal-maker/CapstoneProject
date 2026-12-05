@@ -88,6 +88,7 @@ def build(
     clusterer=None,
     docs_id="doc1",
     to="team@example.com",
+    clock=None,
 ):
     docs_client = docs_client or FakeClient(appended())
     gmail_client = gmail_client or FakeClient(drafted("draft-7"))
@@ -99,7 +100,7 @@ def build(
         validators=validators or Validators(store=_store(), registry=REGISTRY),
         docs=DocsPublisher(docs_client, document_id=docs_id, sleep=no_sleep),
         gmail=GmailPublisher(gmail_client, recipients=to, subject="Weekly Pulse", sleep=no_sleep),
-        clock=FrozenClock(END),
+        clock=clock or FrozenClock(END),
     )
     return pipe, docs_client, gmail_client
 
@@ -159,6 +160,7 @@ class TestPublished:
             "fetch_store",
             "window",
             "cluster",
+            "trends",
             "pulse",
             "explainer",
             "validate",
@@ -414,11 +416,11 @@ class TestLockAndTriggers:
             await pipe.run(db_session)
         assert docs.calls == []
 
-    async def test_manual_runs_are_previews_and_refused_here(self, db_session, week):
+    async def test_an_unknown_trigger_is_refused(self, db_session, week):
         result, _ = week
         pipe, docs, _ = build(result)
         with pytest.raises(ValueError):
-            await pipe.run(db_session, trigger="manual")  # type: ignore[arg-type]
+            await pipe.run(db_session, trigger="whenever")  # type: ignore[arg-type]
         weekly = (
             select(func.count())
             .select_from(PipelineRun)
@@ -496,3 +498,214 @@ class TestCorpusFreshness:
         )  # old failure, newer success exists
         await db_session.commit()
         assert "stale_corpus" not in (await build(week[0])[0].run(db_session)).info
+
+
+NEXT_WEEK = END + timedelta(days=7)
+
+
+async def second_week(session, shape):
+    """Reviews for the next window; shape = {theme: how many}. Returns (result, reviews)."""
+    from tests.unit.test_pulse_generator import add_reviews, result_for, text_of
+
+    groups = {}
+    for theme, n in shape.items():
+        groups[theme] = await add_reviews(
+            session, theme, [(1, 1, text_of(10, f"{theme[:3]}{i}")) for i in range(n)]
+        )
+    await session.commit()
+    return result_for(groups)
+
+
+class TestPreview:
+    """A manual run is a preview: the whole pipeline, but nothing is claimed or published (2.14)."""
+
+    async def test_a_preview_stores_a_pulse_and_claims_nothing(self, db_session, week):
+        result, _ = week
+        pipe, docs, gmail = build(result)
+        r = await pipe.run(db_session, trigger="manual", actor="alice")
+
+        assert (
+            r.outcome == "preview" and r.is_preview and r.trigger == "manual" and r.reason is None
+        )
+        assert [s.name for s in r.steps][-1] == "persist_preview"
+        assert not {"persist", "docs", "gmail"} & {s.name for s in r.steps}
+        assert docs.calls == [] and gmail.calls == []
+
+        pulse = (await db_session.execute(select(Pulse))).scalar_one()
+        assert pulse.pulse_id == r.pulse_id and pulse.status == "preview"
+        assert pulse.pulse_window_id is None and pulse.published_at is None
+        assert pulse.doc_url is None and pulse.gmail_draft_id is None
+        assert pulse.taxonomy_version == 2 and "Top themes" in pulse.content
+
+        assert await claimed_reviews(db_session) == 0
+        for model in (PulseWindow, Theme, ThemeReview):
+            assert await count(db_session, model) == 0
+        run = await run_row(db_session)
+        assert run.status == "succeeded" and run.trigger == "manual" and run.actor == "alice"
+        assert json.loads(run.summary)["outcome"] == "preview"
+        assert await alert_codes(db_session) == []
+
+    async def test_the_previews_explainer_is_kept_but_never_canonical(self, db_session, week):
+        result, _ = week
+        r = await build(result)[0].run(db_session, trigger="manual")
+        row = (await db_session.execute(select(FeeExplainer))).scalar_one()
+        assert row.pulse_id == r.pulse_id and not row.is_canonical and row.published_at is None
+
+    async def test_a_preview_leaves_the_existing_canonical_alone(self, db_session, week):
+        result, _ = week
+        db_session.add(
+            FeeExplainer(
+                fee_topic="exit_load",
+                content="- old",
+                bullet_count=1,
+                source_link_1="https://groww.in/x",
+                last_checked=date(2026, 1, 1),
+                is_canonical=True,
+            )
+        )
+        await db_session.commit()
+        await build(result)[0].run(db_session, trigger="manual")
+        rows = {r.content: r for r in (await db_session.execute(select(FeeExplainer))).scalars()}
+        assert rows["- old"].is_canonical and rows["- old"].retired_at is None
+
+    async def test_a_second_preview_replaces_the_first_over_the_same_reviews(
+        self, db_session, week
+    ):
+        result, reviews = week
+        first = await build(result)[0].run(db_session, trigger="manual")
+        second = await build(result)[0].run(db_session, trigger="manual")
+        assert first.pulse_id != second.pulse_id
+        pulses = list((await db_session.execute(select(Pulse))).scalars())
+        assert [p.pulse_id for p in pulses] == [second.pulse_id]  # one preview, never two
+        explainers = list((await db_session.execute(select(FeeExplainer))).scalars())
+        assert [e.pulse_id for e in explainers] == [second.pulse_id]
+        assert second.info["review_count"] == first.info["review_count"] == len(reviews)
+
+    async def test_reviews_fetched_on_both_days_are_not_double_counted(self, db_session, week):
+        result, reviews = week
+        raw = RawReview("hash-wed", 1, date(2026, 11, 29), END, "charges are far too high for me")
+        again = FakeFetcher([raw])
+        one = await build(result, fetcher=again)[0].run(db_session, trigger="manual")
+        two = await build(result, fetcher=FakeFetcher([raw]))[0].run(db_session, trigger="manual")
+        assert one.info["review_count"] == two.info["review_count"] == len(reviews) + 1
+
+    async def test_the_published_run_replaces_the_preview_and_claims_everything(
+        self, db_session, week
+    ):
+        result, reviews = week
+        await build(result)[0].run(db_session, trigger="manual")
+        r = await build(result)[0].run(db_session, trigger="scheduled")
+        assert r.outcome == "published"
+        pulses = list((await db_session.execute(select(Pulse))).scalars())
+        assert [(p.pulse_id, p.status) for p in pulses] == [(r.pulse_id, "published")]
+        assert await claimed_reviews(db_session) == len(reviews)
+        explainers = list((await db_session.execute(select(FeeExplainer))).scalars())
+        assert [(e.pulse_id, e.is_canonical) for e in explainers] == [(r.pulse_id, True)]
+
+    async def test_a_blocked_preview_stores_nothing_and_only_warns(self, db_session, week):
+        result, _ = week
+        report = ValidationReport((Violation("pulse", "too_long"),))
+        r = await build(result, validators=SpyValidators(report))[0].run(
+            db_session, trigger="manual"
+        )
+        assert r.outcome == "blocked" and r.violations == ("pulse:too_long",)
+        assert await count(db_session, Pulse) == 0 and await claimed_reviews(db_session) == 0
+        (alert,) = (await db_session.execute(select(Alert))).scalars()
+        assert (alert.code, alert.severity) == ("validation_blocked", "warning")
+
+    async def test_a_failed_preview_warns_and_keeps_the_previous_preview(self, db_session, week):
+        result, _ = week
+        good = await build(result)[0].run(db_session, trigger="manual")
+        bad = await build(result, model=Model("nonsense"))[0].run(db_session, trigger="manual")
+        assert bad.outcome == "failed"
+        assert [p.pulse_id for p in (await db_session.execute(select(Pulse))).scalars()] == [
+            good.pulse_id
+        ]
+        severities = [a.severity for a in (await db_session.execute(select(Alert))).scalars()]
+        assert severities == ["warning"]
+
+    async def test_a_double_trigger_is_stopped_by_the_lock(self, db_session, week):
+        result, _ = week
+        await start_run(db_session, "weekly_loop", "manual")
+        with pytest.raises(PipelineBusy):
+            await build(result)[0].run(db_session, trigger="manual")
+        assert await count(db_session, Pulse) == 0
+
+
+class TestTrends:
+    """Week-on-week comparison and the baseline marker (2.15, edge-case 2.18)."""
+
+    async def test_the_first_pulse_is_a_baseline(self, db_session, week):
+        result, _ = week
+        r = await build(result)[0].run(db_session)
+        pulse = (await db_session.execute(select(Pulse))).scalar_one()
+        assert r.info["trend_status"] == "baseline"
+        assert json.loads(pulse.trend_json)["status"] == "baseline"
+        assert "Baseline week: no earlier pulse to compare with." in pulse.content
+        assert "vs last pulse" not in pulse.content
+        assert pulse.status == "published" and pulse.taxonomy_version == 2
+
+    async def test_the_second_week_is_compared_by_share_of_reviews(self, db_session, week):
+        result, _ = week  # week 1: fees 6, trading 4, support 2 of 12
+        await build(result)[0].run(db_session)
+        week2, _ = await second_week(
+            db_session, {"fees_charges": 4, "trading_investing": 6, "support_trust": 2}
+        )
+        r = await build(week2, clock=FrozenClock(NEXT_WEEK))[0].run(db_session)
+        assert r.outcome == "published" and r.info["trend_status"] == "compared"
+
+        pulse = (
+            await db_session.execute(select(Pulse).where(Pulse.pulse_id == r.pulse_id))
+        ).scalar_one()
+        from src.weekly_loop.trends import TrendReport
+
+        report = TrendReport.from_json(pulse.trend_json)
+        by = report.by_theme()
+        assert (by["fees_charges"].direction, by["fees_charges"].delta_points) == ("down", -16.67)
+        assert (by["trading_investing"].direction, by["trading_investing"].delta_points) == (
+            "up",
+            16.67,
+        )
+        assert by["support_trust"].direction == "flat"
+        assert "trading_investing" in report.by_theme() and report.previous_pulse_id
+        assert ", up 16.7 pts vs last pulse" in pulse.content
+        assert ", down 16.7 pts vs last pulse" in pulse.content
+        assert ", flat vs last pulse" in pulse.content
+        assert "Baseline" not in pulse.content
+
+    async def test_a_changed_taxonomy_version_is_not_compared(self, db_session, week):
+        result, _ = week
+        await build(result)[0].run(db_session)
+        week2, _ = await second_week(
+            db_session, {"fees_charges": 4, "trading_investing": 6, "support_trust": 2}
+        )
+        r = await build(replace(week2, taxonomy_version=3), clock=FrozenClock(NEXT_WEEK))[0].run(
+            db_session
+        )
+        pulse = (
+            await db_session.execute(select(Pulse).where(Pulse.pulse_id == r.pulse_id))
+        ).scalar_one()
+        assert r.info["trend_status"] == "not_comparable"
+        assert "vs last pulse" not in pulse.content
+        assert (
+            "themes changed from taxonomy v2 to v3" in pulse.content
+        )  # the pulse says so (arch §4.4)
+        assert pulse.taxonomy_version == 3
+
+    async def test_a_preview_is_compared_with_the_last_real_pulse_and_never_with_a_preview(
+        self, db_session, week
+    ):
+        result, _ = week
+        assert (await build(result)[0].run(db_session, trigger="manual")).info[
+            "trend_status"
+        ] == "baseline"
+        again = await build(result)[0].run(db_session, trigger="manual")
+        assert again.info["trend_status"] == "baseline"  # the earlier preview is not a reference
+        real = await build(result)[0].run(db_session)
+        assert real.info["trend_status"] == "baseline"  # and there is still no real pulse before it
+
+    async def test_theme_rows_keep_the_subtopic_of_each_review(self, db_session, week):
+        result, _ = week
+        await build(result)[0].run(db_session)
+        subtopics = {r.subtopic for r in (await db_session.execute(select(ThemeReview))).scalars()}
+        assert subtopics and None not in subtopics

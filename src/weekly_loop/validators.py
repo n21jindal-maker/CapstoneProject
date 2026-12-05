@@ -50,6 +50,7 @@ from src.weekly_loop.pulse_generator import (
     _fmt,
     count_words,
 )
+from src.weekly_loop.trends import BASELINE_NOTE, trend_phrase
 
 log = get_logger(__name__)
 
@@ -148,7 +149,14 @@ class Validators:
         self._check_quotes(draft, by_id, add)
         self._check_actions(draft, add)
         self._check_signals(draft, add)
-        self._text_checks("pulse", text, v)
+        self._check_trends(draft, add)
+        # The review IDs the pulse cites are system-generated random UUIDs, and about 1 in 250 ends in
+        # twelve digits, which the Aadhaar pattern would read as a national ID and block a clean pulse.
+        # Only those exact IDs are set aside; everything else, quotes included, is scanned.
+        scanned = text
+        for q in draft.quotes:
+            scanned = scanned.replace(q.synthetic_review_id, "[review-id]")
+        self._text_checks("pulse", scanned, v)
         return v
 
     def _check_themes(self, draft: PulseDraft, by_id: dict[str, Review], add) -> None:
@@ -225,6 +233,31 @@ class Validators:
                 add("signal_count", f"signal {i}")
             if not (s.window_start and s.window_end) or s.window_start >= s.window_end:
                 add("signal_window", f"signal {i}")
+
+    def _check_trends(self, draft: PulseDraft, add) -> None:
+        """The week-on-week wording in the text must come from the stored comparison, and vice versa."""
+        trends = draft.trends
+        compared = trends is not None and trends.status == "compared"
+        says_compared = "vs last pulse" in draft.text or "since last pulse" in draft.text
+        if says_compared and not compared:
+            add("trend_unsupported", "the text compares weeks but no comparison is recorded")
+        if trends is None:
+            return
+        reported = {t.theme_id for t in draft.themes}
+        if any(t.theme_id not in reported for t in trends.themes):
+            add("trend_theme_not_reported")
+        if compared and "trend" not in draft.left_out:
+            by_theme = trends.by_theme()
+            for t in draft.themes:
+                phrase = trend_phrase(by_theme.get(t.theme_id))
+                if phrase and f", {phrase}" not in draft.text:
+                    add("trend_not_in_text", f"rank {t.rank}, {t.theme_id}")
+        if (
+            trends.baseline
+            and "baseline_note" not in draft.left_out
+            and BASELINE_NOTE not in draft.text
+        ):
+            add("baseline_note_missing")
 
     # ── Explainer ──────────────────────────────────────────────────────────────
 
