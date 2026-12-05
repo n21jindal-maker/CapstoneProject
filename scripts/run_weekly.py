@@ -33,7 +33,7 @@ from src.core.runs import PipelineBusy  # noqa: E402
 from src.weekly_loop.weekly_pipeline import WeeklyPipeline  # noqa: E402
 
 
-async def main(db: Path | None, trigger: str, confirm: bool) -> int:
+async def main(db: Path | None, trigger: str, confirm: bool, summary_file: Path | None) -> int:
     if db is None and not confirm:
         print("This runs against the app database and publishes for real.")
         print("Pass --confirm to do that, or --db <file> to use a scratch database.")
@@ -52,7 +52,11 @@ async def main(db: Path | None, trigger: str, confirm: bool) -> int:
         return 2
     finally:
         await engine.dispose()
-    print(json.dumps(result.summary(), indent=2, default=str))
+    text = json.dumps(result.summary(), indent=2, default=str)
+    print(text)
+    if summary_file:  # GitHub's $GITHUB_STEP_SUMMARY: counts and codes only, never review text
+        with summary_file.open("a", encoding="utf-8") as fh:
+            fh.write(f"### Weekly pulse: {result.outcome}\n\n```json\n{text}\n```\n")
     return 0 if result.outcome == "published" else 3
 
 
@@ -61,5 +65,8 @@ if __name__ == "__main__":
     ap.add_argument("--db", type=Path, help="scratch SQLite file instead of the app database")
     ap.add_argument("--trigger", choices=["scheduled", "catch_up"], default="scheduled")
     ap.add_argument("--confirm", action="store_true", help="allow running against the app database")
+    ap.add_argument(
+        "--summary-file", type=Path, help="append the run summary here (GitHub step summary)"
+    )
     args = ap.parse_args()
-    sys.exit(asyncio.run(main(args.db, args.trigger, args.confirm)))
+    sys.exit(asyncio.run(main(args.db, args.trigger, args.confirm, args.summary_file)))

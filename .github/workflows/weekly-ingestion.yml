@@ -11,9 +11,10 @@ permissions:
   contents: read
   actions: read
 
-# Only one ingestion at a time; a manual run queues behind a scheduled one instead of racing it.
+# The same group as the weekly pulse (weekly-pulse.yml): the two share one database, so they never run
+# together. A manual run queues behind a scheduled one, and the pulse waits for a running ingestion.
 concurrency:
-  group: weekly-ingestion
+  group: groww-state
   cancel-in-progress: false
 
 jobs:
@@ -40,16 +41,27 @@ jobs:
           pip install -e . --no-deps
 
       # The runner is wiped after every job, so the SQL store and the Chroma collection are restored
-      # from the previous run's cache. Diff-based re-embedding (task 1.4) needs them to know what changed.
-      # A new key per run saves fresh state; restore-keys picks the latest one.
-      - name: Restore corpus stores
+      # from the previous run's cache. Diff-based re-embedding (task 1.4) needs them to know what changed,
+      # and the weekly pulse (task 2.13) keeps its windows, labels and publish records in the same files.
+      # A new key per run saves fresh state; restore-keys picks the latest one. `corpus-stores-` is the
+      # name this cache had before task 2.13, kept as a fallback so the first run does not start empty.
+      - name: Restore app state
         uses: actions/cache/restore@v4
         with:
           path: |
             data/groww_loop.db
             chroma_db
-          key: corpus-stores-${{ github.run_id }}
-          restore-keys: corpus-stores-
+          key: app-state-${{ github.run_id }}
+          restore-keys: |
+            app-state-
+            corpus-stores-
+
+      # If the cache was evicted, fall back to the last artifact: starting empty here would save an empty
+      # state under the shared cache name and the weekly pulse would then treat it as a first run.
+      - name: Restore app state (artifact fallback)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/restore_state_artifact.sh
 
       - name: Restore embedding model cache
         uses: actions/cache@v4
@@ -66,21 +78,21 @@ jobs:
         run: python scripts/run_ingestion.py --trigger ${{ github.event_name == 'schedule' && 'scheduled' || 'manual' }} --actor github-actions
 
       # Saved even when ingestion reports failures: a partial run still advanced the corpus.
-      - name: Save corpus stores
+      - name: Save app state
         if: always()
         uses: actions/cache/save@v4
         with:
           path: |
             data/groww_loop.db
             chroma_db
-          key: corpus-stores-${{ github.run_id }}
+          key: app-state-${{ github.run_id }}
 
       # GitHub deletes caches unused for 7 days; the artifact is a 90-day backup of the same stores.
-      - name: Upload corpus backup
+      - name: Upload state backup
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: corpus-stores
+          name: app-state
           path: |
             data/groww_loop.db
             chroma_db

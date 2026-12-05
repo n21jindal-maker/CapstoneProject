@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -117,7 +117,9 @@ async def claimed_reviews(session) -> int:
 
 
 async def run_row(session) -> PipelineRun:
-    return (await session.execute(select(PipelineRun))).scalar_one()
+    return (
+        await session.execute(select(PipelineRun).where(PipelineRun.pipeline == "weekly_loop"))
+    ).scalar_one()
 
 
 async def alert_codes(session) -> list[str]:
@@ -127,8 +129,22 @@ async def alert_codes(session) -> list[str]:
 @pytest.fixture
 async def week(db_session):
     result, reviews = await three_themes(db_session)
+    await add_ingestion(db_session)  # a fresh corpus, so only the tests that want a warning get one
     await db_session.commit()
     return result, reviews
+
+
+async def add_ingestion(session, status="succeeded", age=timedelta(hours=1)):
+    session.add(
+        PipelineRun(
+            pipeline="ingestion",
+            trigger="scheduled",
+            status=status,
+            started_at=END - age,
+            finished_at=END - age + timedelta(minutes=10),
+        )
+    )
+    await session.flush()
 
 
 class TestPublished:
@@ -139,6 +155,7 @@ class TestPublished:
 
         assert r.outcome == "published" and r.stored and r.reason is None
         assert [s.name for s in r.steps] == [
+            "corpus",
             "fetch_store",
             "window",
             "cluster",
@@ -402,7 +419,12 @@ class TestLockAndTriggers:
         pipe, docs, _ = build(result)
         with pytest.raises(ValueError):
             await pipe.run(db_session, trigger="manual")  # type: ignore[arg-type]
-        assert docs.calls == [] and await count(db_session, PipelineRun) == 0
+        weekly = (
+            select(func.count())
+            .select_from(PipelineRun)
+            .where(PipelineRun.pipeline == "weekly_loop")
+        )
+        assert docs.calls == [] and (await db_session.execute(weekly)).scalar_one() == 0
 
     async def test_catch_up_runs_publish(self, db_session, week):
         result, _ = week
@@ -416,3 +438,61 @@ class TestLockAndTriggers:
         flagged = replace(result, taxonomy_review=True)
         await build(result, clusterer=FakeClusterer(flagged))[0].run(db_session)
         assert await alert_codes(db_session) == ["taxonomy_review"]
+
+
+class TestCorpusFreshness:
+    """A stale corpus never stops the loop: it is recorded and warned about (plan 2.13, arch §11.3)."""
+
+    async def _run(self, db_session, week, ingestion=None):
+        result, _ = week
+        if ingestion is not None:
+            from sqlalchemy import delete
+
+            await db_session.execute(delete(PipelineRun))
+            if ingestion != "none":
+                status, age = ingestion
+                await add_ingestion(db_session, status, age)
+            await db_session.commit()
+        return await build(result)[0].run(db_session)
+
+    async def test_fresh_corpus_has_no_warning(self, db_session, week):
+        r = await self._run(db_session, week)
+        assert r.outcome == "published" and "stale_corpus" not in r.info
+        assert next(s for s in r.steps if s.name == "corpus").status == "ok"
+        assert await alert_codes(db_session) == []
+
+    async def test_a_succeeded_with_failures_ingestion_still_counts_as_fresh(
+        self, db_session, week
+    ):
+        r = await self._run(db_session, week, ("succeeded_with_failures", timedelta(days=2)))
+        assert "stale_corpus" not in r.info
+
+    @pytest.mark.parametrize(
+        ("ingestion", "reason"),
+        [
+            ("none", "no_ingestion_run"),
+            (("failed", timedelta(hours=1)), "ingestion_failed"),
+            (("abandoned", timedelta(hours=1)), "ingestion_abandoned"),
+            (("succeeded", timedelta(days=8)), "ingestion_older_than_7_days"),
+        ],
+    )
+    async def test_stale_corpus_is_recorded_and_the_run_continues(
+        self, db_session, week, ingestion, reason
+    ):
+        r = await self._run(db_session, week, ingestion)
+        assert r.outcome == "published"  # the pulse does not need the corpus
+        assert r.info["stale_corpus"] == reason
+        corpus = next(s for s in r.steps if s.name == "corpus")
+        assert corpus.status == "skipped" and corpus.detail == {
+            "stale_corpus": True,
+            "reason": reason,
+        }
+        assert await alert_codes(db_session) == ["stale_corpus"]
+        assert reason in (await run_row(db_session)).summary
+
+    async def test_only_the_latest_ingestion_counts(self, db_session, week):
+        await add_ingestion(
+            db_session, "failed", timedelta(days=9)
+        )  # old failure, newer success exists
+        await db_session.commit()
+        assert "stale_corpus" not in (await build(week[0])[0].run(db_session)).info

@@ -13,7 +13,7 @@ scheduled and manual triggers can never overlap.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import select, update
@@ -31,6 +31,7 @@ FinalStatus = Literal[
     "partially_published",
     "blocked",
     "failed",
+    "missed",
 ]
 
 STALE_AFTER = timedelta(hours=2)
@@ -102,6 +103,38 @@ async def raise_alert(
     session.add(alert)
     await session.commit()
     return alert
+
+
+async def record_missed(
+    session: AsyncSession,
+    pipeline: Pipeline,
+    expected_at: datetime,
+    clock: Clock = system_clock,
+) -> PipelineRun:
+    """
+    Record that a scheduled run never happened (arch §11.3): a finished run row with status ``missed``
+    and an error alert. It never holds the lock (the unique index covers ``running`` rows only).
+    """
+    now = clock.now()
+    run = PipelineRun(
+        pipeline=pipeline,
+        trigger="scheduled",
+        status="missed",
+        started_at=now,
+        finished_at=now,
+        summary=json.dumps({"expected_at": expected_at.isoformat()}, sort_keys=True),
+    )
+    session.add(run)
+    await session.commit()
+    await raise_alert(
+        session,
+        f"{pipeline}_missed",
+        f"The scheduled {pipeline} run due at {expected_at.isoformat()} did not happen.",
+        "error",
+        run,
+        clock,
+    )
+    return run
 
 
 async def is_running(session: AsyncSession, pipeline: Pipeline) -> bool:

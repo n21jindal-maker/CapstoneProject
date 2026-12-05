@@ -39,13 +39,14 @@ from __future__ import annotations
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.clock import Clock, system_clock
-from src.core.db import FeeExplainer, Pulse, Theme, ThemeReview
+from src.core.db import FeeExplainer, PipelineRun, Pulse, Theme, ThemeReview
 from src.core.logging import get_logger
 from src.core.runs import PipelineBusy, finish_run, raise_alert, start_run
 from src.core.taxonomy import FEE_THEME
@@ -130,6 +131,35 @@ class PipelineResult:
         }
 
 
+#: The corpus is stale when no ingestion run finished well within this long (arch §11.3).
+CORPUS_MAX_AGE = timedelta(days=7)
+_FRESH_INGESTION = ("succeeded", "succeeded_with_failures")
+
+
+async def corpus_staleness(session: AsyncSession, now: datetime) -> str | None:
+    """
+    Why the corpus counts as stale, or None when it is fresh. The weekly loop does not stop for a stale
+    corpus (the pulse does not need it, the explainer shows its last-checked date); it records
+    ``stale_corpus`` and a warning. Stale: no ingestion run, the latest one did not succeed, or it is
+    older than 7 days.
+    """
+    latest = (
+        await session.execute(
+            select(PipelineRun)
+            .where(PipelineRun.pipeline == "ingestion")
+            .order_by(PipelineRun.started_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if latest is None:
+        return "no_ingestion_run"
+    if latest.status not in _FRESH_INGESTION:
+        return f"ingestion_{latest.status}"
+    if latest.started_at < now - CORPUS_MAX_AGE:
+        return "ingestion_older_than_7_days"
+    return None
+
+
 class _Stop(Exception):  # noqa: N818 - internal control flow
     """A step ended the run (failed or blocked) with a reason."""
 
@@ -207,6 +237,14 @@ class WeeklyPipeline:
         self, session: AsyncSession, run_id: str, steps: list[StepRecord]
     ) -> PipelineResult:
         info: dict[str, Any] = {}
+
+        # Ingestion runs an hour earlier on the same schedule; a stale corpus is recorded, not fatal.
+        async with _step("corpus", steps) as rec:
+            stale = await corpus_staleness(session, self._clock.now())
+            rec.update(stale_corpus=stale is not None, reason=stale)
+            if stale:
+                rec["_status"] = "skipped"
+                info["stale_corpus"] = stale
 
         # fetch -> redact -> store: after this the run's data is in the database and committed.
         async with _step("fetch_store", steps) as rec:
@@ -447,6 +485,15 @@ class WeeklyPipeline:
                 category="weekly_loop",
                 outcome=result.outcome,
                 reason=result.reason,
+            )
+        if result.info.get("stale_corpus"):
+            await raise_alert(
+                session,
+                "stale_corpus",
+                f"The corpus may be stale ({result.info['stale_corpus']}); the explainer's last-checked date shows it.",
+                "warning",
+                run,
+                self._clock,
             )
         if result.info.get("taxonomy_review"):
             await raise_alert(
