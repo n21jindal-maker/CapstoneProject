@@ -1,0 +1,115 @@
+name: Republish pulse
+
+# Task 2.18. There is no API server on GitHub Actions, so the operator action "republish a partially
+# published pulse" (POST /api/pulses/{id}/republish in a hosted app) is a manually dispatched workflow.
+# It re-runs only the Docs append and the Gmail draft for one stored pulse; the pulse id is in the failed
+# weekly run's alert and job summary. Nothing is fetched, labelled or regenerated, and mail is never sent.
+on:
+  workflow_dispatch:
+    inputs:
+      pulse_id:
+        description: "The pulse id (a UUID) from the failed weekly run"
+        type: string
+        required: true
+      docs_confirmed_absent:
+        description: "Only if the last Docs append was 'uncertain': I checked the Doc and the Pulse marker line is NOT in it"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read # download the state artifact when the cache has been evicted
+
+# The same group as ingestion and the weekly pulse: one writer of the saved state at a time.
+concurrency:
+  group: groww-state
+  cancel-in-progress: false
+
+jobs:
+  republish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_ENV: production
+      HASH_SECRET: ${{ secrets.HASH_SECRET }}
+      DATABASE_URL: sqlite+aiosqlite:///./data/groww_loop.db
+      CHROMA_PERSIST_DIR: ./chroma_db
+      MCP_SERVER_URL: ${{ secrets.MCP_SERVER_URL }}
+      GOOGLE_DOCS_DOCUMENT_ID: ${{ secrets.GOOGLE_DOCS_DOCUMENT_ID }}
+      GMAIL_DRAFT_TO: ${{ secrets.GMAIL_DRAFT_TO }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check inputs and secrets
+        env:
+          PULSE_ID: ${{ inputs.pulse_id }}
+        run: |
+          if ! printf '%s' "$PULSE_ID" | grep -Eq '^[0-9a-fA-F-]{36}$'; then
+            echo "::error::pulse_id must be a UUID"; exit 1
+          fi
+          if [ -z "$HASH_SECRET" ]; then echo "::error::HASH_SECRET is not set"; exit 1; fi
+          if [ -z "$MCP_SERVER_URL" ]; then echo "::error::MCP_SERVER_URL is not set"; exit 1; fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install locked dependencies
+        run: |
+          python -m pip install uv==0.13.9
+          uv pip install --system -r requirements.lock
+          pip install -e . --no-deps
+
+      # The pulse and its publish records live in the saved database; without it there is nothing to republish.
+      - name: Restore state (cache)
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/groww_loop.db
+            chroma_db
+          key: app-state-${{ github.run_id }}
+          restore-keys: app-state-
+
+      - name: Restore state (artifact fallback)
+        run: bash scripts/ci/restore_state_artifact.sh
+
+      - name: Require saved state
+        run: |
+          if [ ! -f data/groww_loop.db ]; then
+            echo "::error::state_missing: no saved database in the cache or the artifacts, so there is no pulse to republish."
+            exit 1
+          fi
+
+      - name: Migrate database
+        run: python scripts/setup_db.py
+
+      # Exit 3 = still partial, 4 = refused (see scripts/republish_pulse.py): the red job is the alert.
+      - name: Republish
+        env:
+          PULSE_ID: ${{ inputs.pulse_id }}
+          DOCS_CONFIRMED_ABSENT: ${{ inputs.docs_confirmed_absent }}
+        run: |
+          flag=""
+          if [ "$DOCS_CONFIRMED_ABSENT" = "true" ]; then flag="--docs-confirmed-absent"; fi
+          python scripts/republish_pulse.py --pulse-id "$PULSE_ID" --confirm $flag --summary-file "$GITHUB_STEP_SUMMARY"
+
+      # Saved even when the republish was refused or failed: the recorded Docs outcome may have changed.
+      - name: Save state (cache)
+        if: always() && hashFiles('data/groww_loop.db') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/groww_loop.db
+            chroma_db
+          key: app-state-${{ github.run_id }}
+
+      - name: Upload state backup
+        if: always() && hashFiles('data/groww_loop.db') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-state
+          path: |
+            data/groww_loop.db
+            chroma_db
+          retention-days: 90

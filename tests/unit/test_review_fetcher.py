@@ -91,12 +91,14 @@ class TestCutoff:
             )
         )
         await db_session.commit()
-        result = await fetcher(FakeScraper([])).fetch(db_session)
+        # A live app's newest page is never empty: here it holds only a very old review.
+        result = await fetcher(FakeScraper([row("old", aware(days=400))])).fetch(db_session)
         assert result.mode == "incremental"
         assert result.cutoff == datetime(2026, 12, 1, 18, 30, tzinfo=UTC)
 
     async def test_empty_store_means_backfill(self, db_session):
-        result = await fetcher(FakeScraper([]), backfill_weeks=8).fetch(db_session)
+        old = [row("old", aware(days=400))]
+        result = await fetcher(FakeScraper(old), backfill_weeks=8).fetch(db_session)
         assert result.mode == "backfill" and result.cutoff == NOW - timedelta(weeks=8)
 
     def test_backfill_weeks_setting_is_limited_to_8_to_12(self):
@@ -224,3 +226,28 @@ class TestRetries:
         assert "SECRET" not in str(err.value) and "ConnectionError" in str(err.value)
         assert err.value.__cause__ is None  # the library exception (and its text) is not chained
         assert "SECRET" not in capsys.readouterr().out
+
+
+class TestEmptyFirstPage:
+    """An empty newest page is a broken scraper, not a quiet week (found live while building 2.16/2.17)."""
+
+    async def test_an_empty_first_page_is_a_fetch_failure(self):
+        fetcher = ReviewFetcher(
+            scraper=lambda app_id, **kw: ([], None), sleep=_no_sleep, backoff_seconds=0
+        )
+        with pytest.raises(ReviewFetchError, match="no reviews at all"):
+            await fetcher.fetch_since(datetime(2026, 11, 1, tzinfo=UTC))
+
+    async def test_a_quiet_week_is_not_a_failure(self):
+        """Older reviews on the newest page: nothing is new, and that is a normal result."""
+        old = {
+            "reviewId": "old-1",
+            "content": "an old but real review",
+            "score": 4,
+            "at": datetime(2026, 10, 1),
+        }
+        fetcher = ReviewFetcher(
+            scraper=lambda app_id, **kw: ([old], None), sleep=_no_sleep, backoff_seconds=0
+        )
+        result = await fetcher.fetch_since(datetime(2026, 11, 1, tzinfo=UTC))
+        assert result.reviews == () and result.pages == 1

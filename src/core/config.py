@@ -103,6 +103,9 @@ class Settings(BaseSettings):
     # https://github.com/n21jindal-maker/MCP-Server, for example https://<app>.up.railway.app/mcp/sse
     mcp_server_url: str = Field(default="", description="SSE endpoint of the Workspace MCP server")
     mcp_connect_timeout_seconds: float = Field(default=20.0, gt=0)
+    # Bearer token for the operator API (task 2.18). Empty = the state-changing endpoints refuse everything.
+    # A stopgap until the Phase 5 sessions and roles (arch §10.3).
+    api_token: str = Field(default="")
     mcp_call_timeout_seconds: float = Field(default=45.0, gt=0)
     google_docs_document_id: str = Field(default="", description="Target Google Doc ID")
     gmail_draft_to: str = Field(default="", description="Recipient for Gmail draft")
@@ -153,6 +156,8 @@ class Settings(BaseSettings):
     play_store_app_id: str = Field(default="com.nextbillion.groww")
     play_store_locale: str = Field(default="en_IN")
     review_backfill_weeks: int = Field(default=10, ge=8, le=12)  # plan 2.1: allowed 8-12
+    # Backup source for when the Play Store fetch fails (task 2.17): redacted reviews, newer than the last fetch.
+    reviews_backup_path: str = Field(default="./data/reviews_backup.json")
 
     # ── Derived helpers ───────────────────────────────────────────────────
     @property

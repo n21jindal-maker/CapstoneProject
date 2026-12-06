@@ -24,6 +24,8 @@ data/real_embeddings_dump.json
 data/chroma_view.txt
 data/llm_usage.json
 data/reviews/*.json
+# Review text, even redacted, is not published by accident: force-add it on purpose (task 2.17).
+data/reviews_backup.json
 data/reviews/*.jsonl
 # Raw Groww pages from the source spike (task 1.0); third-party content
 data/spike/

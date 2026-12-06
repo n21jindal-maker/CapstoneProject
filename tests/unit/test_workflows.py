@@ -78,8 +78,8 @@ class TestSchedule:
 
 
 class TestSharedLock:
-    def test_both_use_one_concurrency_group_that_never_cancels(self, weekly, ingestion):
-        for wf in (weekly, ingestion):
+    def test_all_use_one_concurrency_group_that_never_cancels(self, weekly, ingestion):
+        for wf in (weekly, ingestion, load("republish-pulse")):
             assert wf["concurrency"] == {"group": "groww-state", "cancel-in-progress": False}
 
     def test_the_pulse_job_outlasts_a_labelling_run(self, weekly):
@@ -88,7 +88,7 @@ class TestSharedLock:
 
 
 class TestSharedState:
-    @pytest.mark.parametrize("name", ["weekly-pulse", "weekly-ingestion"])
+    @pytest.mark.parametrize("name", ["weekly-pulse", "weekly-ingestion", "republish-pulse"])
     def test_both_restore_and_save_the_same_cache_family(self, name):
         wf = load(name)
         restore = next(s for s in steps(wf) if "cache/restore" in s.get("uses", ""))
@@ -100,13 +100,13 @@ class TestSharedState:
         assert restore["with"]["path"] == save["with"]["path"]
         assert "data/groww_loop.db" in save["with"]["path"] and "chroma_db" in save["with"]["path"]
 
-    @pytest.mark.parametrize("name", ["weekly-pulse", "weekly-ingestion"])
+    @pytest.mark.parametrize("name", ["weekly-pulse", "weekly-ingestion", "republish-pulse"])
     def test_both_back_the_state_up_as_a_90_day_artifact(self, name):
         upload = next(s for s in steps(load(name)) if "upload-artifact" in s.get("uses", ""))
         assert upload["with"]["name"] == "app-state" and upload["with"]["retention-days"] == 90
         assert upload["if"].startswith("always()")
 
-    @pytest.mark.parametrize("name", ["weekly-pulse", "weekly-ingestion"])
+    @pytest.mark.parametrize("name", ["weekly-pulse", "weekly-ingestion", "republish-pulse"])
     def test_both_fall_back_to_the_artifact_before_starting_empty(self, name):
         wf = load(name)
         fallback = step(wf, "artifact fallback")
@@ -204,3 +204,57 @@ class TestManualDispatchInput:
     def test_the_runner_accepts_every_trigger_the_gate_can_return(self):
         run_weekly = (ROOT / "scripts" / "run_weekly.py").read_text(encoding="utf-8")
         assert '"scheduled", "catch_up", "manual"' in run_weekly
+
+
+class TestRepublishWorkflow:
+    """The operator action behind POST /api/pulses/{id}/republish, run as a dispatched workflow (task 2.18)."""
+
+    @pytest.fixture(scope="class")
+    def wf(self) -> dict:
+        return load("republish-pulse")
+
+    def test_it_only_runs_when_dispatched(self, wf):
+        assert set(triggers(wf)) == {
+            "workflow_dispatch"
+        }  # never on a schedule, a push or a pull request
+
+    def test_the_inputs(self, wf):
+        inputs = triggers(wf)["workflow_dispatch"]["inputs"]
+        assert inputs["pulse_id"]["required"] is True and inputs["pulse_id"]["type"] == "string"
+        assert inputs["docs_confirmed_absent"]["type"] == "boolean"
+        assert (
+            inputs["docs_confirmed_absent"]["default"] is False
+        )  # the unsafe answer must be chosen
+
+    def test_inputs_reach_the_shell_through_env_not_inline(self, wf):
+        for s in steps(wf):
+            assert "${{ inputs" not in s.get(
+                "run", ""
+            )  # no expression injection from a typed input
+
+    def test_the_pulse_id_is_checked_before_anything_else(self, wf):
+        first = steps(wf)[0]
+        assert "UUID" in first["run"] and first["env"]["PULSE_ID"] == "${{ inputs.pulse_id }}"
+
+    def test_it_never_starts_from_an_empty_state(self, wf):
+        names = [s.get("name", "") for s in steps(wf)]
+        require = step(wf, "Require saved state")
+        assert "state_missing" in require["run"] and "allow_fresh_state" not in require["run"]
+        assert names.index(require["name"]) < names.index(step(wf, "Migrate database")["name"])
+
+    def test_it_runs_the_republish_script_against_the_app_database_on_purpose(self, wf):
+        run = step(wf, "Republish")
+        assert "republish_pulse.py" in run["run"] and "--confirm" in run["run"]
+        assert run["env"]["DOCS_CONFIRMED_ABSENT"] == "${{ inputs.docs_confirmed_absent }}"
+        script = (ROOT / "scripts" / "republish_pulse.py").read_text(encoding="utf-8")
+        for flag in ("--pulse-id", "--confirm", "--docs-confirmed-absent", "--summary-file"):
+            assert flag in script
+
+    def test_it_fetches_and_regenerates_nothing(self, wf):
+        text = (WORKFLOWS / "republish-pulse.yml").read_text(encoding="utf-8")
+        assert "run_weekly" not in text and "run_ingestion" not in text
+        assert "OPENAI_API_KEY" not in text and "GEMINI_API_KEY" not in text  # no model is needed
+
+    def test_the_state_is_saved_even_when_the_republish_fails(self, wf):
+        for name in ("Save state", "Upload state backup"):
+            assert step(wf, name)["if"] == "always() && hashFiles('data/groww_loop.db') != ''"

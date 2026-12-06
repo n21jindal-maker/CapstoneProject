@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import date, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -37,6 +38,13 @@ from tests.unit.test_pulse_generator import END, GOOD_ACTIONS, Model, three_them
 from tests.unit.test_validators import REGISTRY, _explainer, _store
 
 GOOD_REPLY = "Q1|1\nQ2|1\nQ3|1\n" + GOOD_ACTIONS
+# One reportable theme: all three action ideas are about it (actions are tagged by theme number).
+ONE_THEME_REPLY = (
+    "Q1|1\n"
+    "A1|Show a fee breakdown before each order.\n"
+    "A1|Publish a plain brokerage guide.\n"
+    "A1|Explain every charge on the contract note."
+)
 
 
 class FakeFetcher:
@@ -89,6 +97,7 @@ def build(
     docs_id="doc1",
     to="team@example.com",
     clock=None,
+    backup_path=None,
 ):
     docs_client = docs_client or FakeClient(appended())
     gmail_client = gmail_client or FakeClient(drafted("draft-7"))
@@ -100,6 +109,7 @@ def build(
         validators=validators or Validators(store=_store(), registry=REGISTRY),
         docs=DocsPublisher(docs_client, document_id=docs_id, sleep=no_sleep),
         gmail=GmailPublisher(gmail_client, recipients=to, subject="Weekly Pulse", sleep=no_sleep),
+        backup_path=backup_path or Path("no-such-backup.json"),
         clock=clock or FrozenClock(END),
     )
     return pipe, docs_client, gmail_client
@@ -347,12 +357,6 @@ class TestFailures:
         assert r.outcome == "failed" and r.reason == "fetch_failed"
         assert await claimed_reviews(db_session) == 0 and docs.calls == []
         assert await alert_codes(db_session) == ["pipeline_failed"]
-
-    async def test_no_reviews_means_no_pulse(self, db_session):
-        result = SimpleNamespace()
-        pipe, docs, _ = build(result)
-        r = await pipe.run(db_session)
-        assert r.outcome == "failed" and r.reason == "empty_window" and docs.calls == []
 
     async def test_unfinished_labelling_resumes_next_time(self, db_session, week):
         result, _ = week
@@ -709,3 +713,248 @@ class TestTrends:
         await build(result)[0].run(db_session)
         subtopics = {r.subtopic for r in (await db_session.execute(select(ThemeReview))).scalars()}
         assert subtopics and None not in subtopics
+
+
+async def fresh_corpus_only(session):
+    """A database with a fresh ingestion run and no reviews: the quiet week."""
+    await add_ingestion(session)
+    await session.commit()
+
+
+class TestQuietWindows:
+    """Nothing to report is still a published pulse, never a crash and never padded (2.16)."""
+
+    async def test_a_window_with_no_reviews_still_gets_a_published_pulse(self, db_session):
+        await fresh_corpus_only(db_session)
+        model = Model(GOOD_REPLY)
+        pipe, docs, gmail = build(SimpleNamespace(), model=model)
+        r = await pipe.run(db_session)
+
+        assert (
+            r.outcome == "published"
+            and r.info["quiet"] == "no_reviews"
+            and r.info["review_count"] == 0
+        )
+        names = {s.name for s in r.steps}
+        assert "quiet" in names and not {"cluster", "trends", "pulse", "explainer"} & names
+        assert model.calls == []  # written by code: no model, nothing to invent
+        assert r.explainer_skipped == "quiet_window"
+
+        pulse = (await db_session.execute(select(Pulse))).scalar_one()
+        assert (
+            pulse.status == "published"
+            and pulse.trend_json is None
+            and pulse.published_at is not None
+        )
+        assert "no new reviews" in pulse.content
+        assert (
+            "21 Sep 2026 to 30 Nov 2026" in pulse.content
+        )  # the first window falls back to the backfill
+        assert await count(db_session, PulseWindow) == 1 and await claimed_reviews(db_session) == 0
+        for model_ in (Theme, ThemeReview, FeeExplainer):
+            assert await count(db_session, model_) == 0
+        ((dname, dargs),) = docs.calls
+        assert pulse.content in dargs["content"] and "Fee explainer" not in dargs["content"]
+        assert len(gmail.calls) == 1  # the cadence stays visible
+
+    async def test_the_week_after_a_quiet_week_continues_the_window(self, db_session):
+        await fresh_corpus_only(db_session)
+        await build(SimpleNamespace())[0].run(db_session)
+        week2, _ = await second_week(
+            db_session, {"fees_charges": 4, "trading_investing": 6, "support_trust": 2}
+        )
+        r = await build(week2, clock=FrozenClock(NEXT_WEEK))[0].run(db_session)
+        assert (
+            r.outcome == "published" and r.info["trend_status"] == "not_comparable"
+        )  # no themes last time
+        starts = sorted(
+            w.window_start for w in (await db_session.execute(select(PulseWindow))).scalars()
+        )
+        assert starts[1] == END  # the next window starts where the quiet one ended
+        assert await claimed_reviews(db_session) == 12
+
+    async def test_a_manual_run_of_an_empty_window_is_a_quiet_preview(self, db_session):
+        await fresh_corpus_only(db_session)
+        r = await build(SimpleNamespace())[0].run(db_session, trigger="manual")
+        pulse = (await db_session.execute(select(Pulse))).scalar_one()
+        assert (
+            r.outcome == "preview"
+            and pulse.status == "preview"
+            and "no new reviews" in pulse.content
+        )
+        assert await count(db_session, PulseWindow) == 0
+
+    async def test_reviews_that_fit_no_theme_get_the_no_themes_pulse(self, db_session, week):
+        result, reviews = week
+        nothing = replace(result, top_themes=(), clusters=())
+        pipe, docs, _ = build(nothing)
+        r = await pipe.run(db_session)
+        assert r.outcome == "published" and r.info["quiet"] == "no_themes"
+        names = {s.name for s in r.steps}
+        assert {"cluster", "quiet"} <= names and not {"trends", "pulse", "explainer"} & names
+        pulse = (await db_session.execute(select(Pulse))).scalar_one()
+        assert "No recurring theme stood out" in pulse.content
+        assert f"{len(reviews)} new reviews" in pulse.content
+        assert await claimed_reviews(db_session) == len(
+            reviews
+        )  # the reviews were read, so they are claimed
+        assert await count(db_session, Theme) == 0 and await count(db_session, FeeExplainer) == 0
+        assert "Fee explainer" not in docs.calls[0][1]["content"]
+
+    async def test_fewer_than_three_themes_are_reported_as_they_are(self, db_session, week):
+        result, _ = week
+        one = replace(result, top_themes=result.top_themes[:1], clusters=result.clusters[:1])
+        r = await build(one, model=Model(ONE_THEME_REPLY))[0].run(db_session)
+        pulse = (await db_session.execute(select(Pulse))).scalar_one()
+        assert r.outcome == "published" and "quiet" not in r.info
+        lines = pulse.content.splitlines()
+        assert any(ln.startswith("1. ") for ln in lines) and not any(
+            ln.startswith("2. ") for ln in lines
+        )
+        assert sum(ln.startswith("- ") for ln in lines) == 3  # three ideas, all about the one theme
+
+
+class TestBackupSource:
+    """When the Play Store fails, a newer redacted backup may stand in; otherwise fail closed (2.17)."""
+
+    @staticmethod
+    def backup(
+        path,
+        saved_at,
+        hashed=("hb-1", "hb-2"),
+        text="please call me on 9876543210 about the charges",
+    ):
+        from src.weekly_loop.review_backup import save_backup
+        from src.weekly_loop.review_redactor import RedactedReview
+
+        reviews = [
+            RedactedReview(f"rev-b{i}", h, 1, text, date(2026, 11, 29), END - timedelta(hours=2))
+            for i, h in enumerate(hashed)
+        ]
+        save_backup(path, reviews, saved_at)
+
+    async def test_a_newer_backup_stands_in_and_the_run_is_marked_degraded(
+        self, db_session, week, tmp_path
+    ):
+        result, reviews = week
+        path = tmp_path / "b.json"
+        self.backup(path, END - timedelta(hours=1))
+        blocked = FakeFetcher(error=ReviewFetchError("blocked"))
+        r = await build(result, fetcher=blocked, backup_path=path)[0].run(db_session)
+
+        assert r.outcome == "published" and r.info["degraded_source"] == "backup"
+        fetch = next(s for s in r.steps if s.name == "fetch_store")
+        assert (
+            fetch.status == "skipped"
+            and fetch.detail["source"] == "backup"
+            and fetch.detail["fetched"] == 2
+        )
+        assert r.info["review_count"] == len(reviews) + 2
+        (alert,) = (await db_session.execute(select(Alert))).scalars()
+        assert (alert.code, alert.severity) == ("degraded_source", "warning")
+        assert "degraded_source" in (await run_row(db_session)).summary
+
+    async def test_backup_text_is_redacted_again_before_it_is_stored(
+        self, db_session, week, tmp_path
+    ):
+        path = tmp_path / "b.json"
+        self.backup(path, END - timedelta(hours=1), hashed=("hb-pii",))
+        await build(week[0], fetcher=FakeFetcher(error=ReviewFetchError("x")), backup_path=path)[
+            0
+        ].run(db_session)
+        stored = (
+            await db_session.execute(select(Review).where(Review.hashed_store_id == "hb-pii"))
+        ).scalar_one()
+        assert "9876543210" not in stored.text_redacted and "charges" in stored.text_redacted
+
+    async def test_reviews_already_stored_are_not_duplicated(self, db_session, week, tmp_path):
+        result, reviews = week
+        existing = (await db_session.execute(select(Review.hashed_store_id).limit(1))).scalar_one()
+        path = tmp_path / "b.json"
+        self.backup(path, END - timedelta(hours=1), hashed=(existing, "hb-new"))
+        r = await build(result, fetcher=FakeFetcher(error=ReviewFetchError("x")), backup_path=path)[
+            0
+        ].run(db_session)
+        assert r.info["review_count"] == len(reviews) + 1
+
+    @pytest.mark.parametrize(
+        ("setup", "why"),
+        [
+            ("missing", "missing"),
+            ("old", "not_newer"),  # saved before the last fetch: it would add nothing
+            ("broken", "unreadable"),
+            ("future", "saved_in_the_future"),
+        ],
+    )
+    async def test_without_a_usable_backup_the_run_fails_closed(
+        self, db_session, week, tmp_path, setup, why
+    ):
+        path = tmp_path / "b.json"
+        if setup == "old":
+            self.backup(path, END - timedelta(days=3))
+        elif setup == "broken":
+            path.write_text("not json", encoding="utf-8")
+        elif setup == "future":
+            self.backup(path, END + timedelta(days=2))
+        pipe, docs, _ = build(
+            week[0], fetcher=FakeFetcher(error=ReviewFetchError("x")), backup_path=path
+        )
+        r = await pipe.run(db_session)
+        assert r.outcome == "failed" and r.reason == "fetch_failed" and r.info["backup"] == why
+        assert docs.calls == [] and await claimed_reviews(db_session) == 0
+        assert await alert_codes(db_session) == ["pipeline_failed"]
+
+    async def test_a_working_play_store_never_touches_the_backup(self, db_session, week, tmp_path):
+        path = tmp_path / "b.json"
+        self.backup(path, END - timedelta(hours=1))
+        r = await build(week[0], backup_path=path)[0].run(db_session)
+        assert r.outcome == "published" and "degraded_source" not in r.info
+        assert await alert_codes(db_session) == []
+        assert (
+            await db_session.execute(select(Review).where(Review.hashed_store_id == "hb-1"))
+        ).first() is None
+
+
+class TestGoogleOutcomesAreRecorded:
+    """Republish (2.18) decides from what each Google step ended as, so the weekly run must store it."""
+
+    async def test_a_clean_run_records_published_and_created(self, db_session, week):
+        await build(week[0])[0].run(db_session)
+        pulse = (await db_session.execute(select(Pulse))).scalar_one()
+        assert (pulse.docs_status, pulse.gmail_status) == ("published", "created")
+
+    async def test_failures_are_recorded_not_just_left_empty(self, db_session, week):
+        docs = FakeClient(failed(TOOL_DOCS_APPEND, "AUTHENTICATION_REQUIRED"))
+        gmail = FakeClient(failed(TOOL_GMAIL_DRAFT, "INVALID_RECIPIENT"))
+        await build(week[0], docs_client=docs, gmail_client=gmail)[0].run(db_session)
+        pulse = (await db_session.execute(select(Pulse))).scalar_one()
+        assert (pulse.docs_status, pulse.gmail_status) == ("failed", "failed")
+        assert pulse.status == "partially_published"
+
+    async def test_an_unconfirmed_append_is_recorded_as_uncertain(self, db_session, week):
+        from src.mcp_integrations.workspace_mcp import McpTransportError
+
+        docs = FakeClient(McpTransportError("timeout", maybe_applied=True))
+        await build(week[0], docs_client=docs)[0].run(db_session)
+        pulse = (await db_session.execute(select(Pulse))).scalar_one()
+        assert (
+            pulse.docs_status == "uncertain" and pulse.doc_url is None
+        )  # republish will not retry it blindly
+
+    async def test_a_partial_run_can_then_be_republished(self, db_session, week):
+        from src.weekly_loop.republish import Republisher
+
+        docs = FakeClient(failed(TOOL_DOCS_APPEND, "AUTHENTICATION_REQUIRED"))
+        pipe, _, gmail = build(week[0], docs_client=docs)
+        r = await pipe.run(db_session)
+        assert r.outcome == "partially_published"
+        fixed = Republisher(
+            DocsPublisher(FakeClient(appended()), document_id="doc1", sleep=no_sleep),
+            GmailPublisher(gmail, recipients="team@example.com", sleep=no_sleep),
+            FrozenClock(END),
+        )
+        out = await fixed.republish(db_session, r.pulse_id)
+        assert (
+            out.complete and len(gmail.calls) == 1
+        )  # the draft that already existed was not made again
+        assert (await db_session.get(Pulse, r.pulse_id)).status == "published"

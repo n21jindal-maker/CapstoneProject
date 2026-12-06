@@ -392,7 +392,7 @@ erDiagram
 
 **Physical layout.** `CORPUS_CHUNK` is split across two stores that share the same `chunk_id`: the vector store (ChromaDB) holds the full text, embedding and metadata; the SQL table holds the metadata plus a 512-character preview for the Sources panel. Everything else lives in the SQL metadata store.
 
-**Implementation status (Phase 0 code vs. this model).** Phase 0 created `source_registry`, `corpus_chunk`, `pulse_window`, `review`, `theme`, `theme_review`, `pulse`, `fee_explainer`, `question`, `draft`, `agent_log` and `support_signal` in `src/core/db.py`; the carry-overs added `pipeline_run` and `alert` (migration 2). Not yet built: `QUESTION_CLUSTER_EVENT`, `ACTION_LOG`, and `QUESTION` (`session_id`, `cluster_key`, `compliance_flags`, `pii_redaction_count`), `DRAFT` (versioning, `draft_type`, snapshot and approval-hash fields), `FEE_EXPLAINER` (`pulse_id`, `offered_count`), `AGENT_LOG` (`prompt_version`, `status`, `round`), `PULSE` (`status`, `taxonomy_version`) and `SUPPORT_SIGNAL` (`cluster_key`, `consumed`). Each arrives as an Alembic migration in the phase that first needs it (see the implementation plan).
+**Implementation status (Phase 0 code vs. this model).** Phase 0 created `source_registry`, `corpus_chunk`, `pulse_window`, `review`, `theme`, `theme_review`, `pulse`, `fee_explainer`, `question`, `draft`, `agent_log` and `support_signal` in `src/core/db.py`; the carry-overs added `pipeline_run` and `alert` (migration 2). Not yet built: `QUESTION_CLUSTER_EVENT`, `ACTION_LOG`, and `QUESTION` (`session_id`, `cluster_key`, `compliance_flags`, `pii_redaction_count`), `DRAFT` (versioning, `draft_type`, snapshot and approval-hash fields), `FEE_EXPLAINER` (`offered_count`), `AGENT_LOG` (`prompt_version`, `status`, `round`) and `SUPPORT_SIGNAL` (`cluster_key`, `consumed`). **Built in Phase 2 (migrations 3 and 4):** `PULSE.status` (`preview`, `validated`, `published`, `partially_published`), `PULSE.taxonomy_version`, `PULSE.trend_json` (the week-on-week comparison), `PULSE.docs_status` and `gmail_status` (how each Google step last ended; an `uncertain` Docs append blocks a blind republish), `PULSE.pulse_window_id` made nullable (a manual-run preview claims no window), `FEE_EXPLAINER.pulse_id` and `THEME_REVIEW.subtopic`. Each arrives as an Alembic migration in the phase that first needs it (see the implementation plan).
 
 ### 5.2 Data Flow Invariants
 
@@ -524,7 +524,7 @@ flowchart TD
 | `userName`, `userImage`, `thumbsUpCount`, `reviewCreatedVersion`, `appVersion`, `replyContent`, `repliedAt` | Dropped before anything is persisted or logged |
 | *(title)* | Play Store reviews have no title; `title` stays NULL. The problem statement lists a title field — recorded as a known gap. |
 
-- **Fallback (R1):** if the scraper still fails after retries, load `data/reviews_backup.json` when it is newer than the last successful fetch, and mark the run `degraded_source` in its summary.
+- **Fallback (R1):** if the scraper still fails after retries, load `data/reviews_backup.json` when it is newer than the last successful fetch, and mark the run `degraded_source` in its summary. The backup holds **redacted** reviews only (never raw text or the store's own ID), is redacted again on load, and is used only if it is newer than the last successful fetch; an empty first page from the scraper counts as a failed fetch, because the newest page of a live app is never empty (task 2.17).
 
 #### Window assignment
 
@@ -560,7 +560,7 @@ The run records `started_at`, fetches and stores reviews, then fixes its **cut-o
 
 #### Empty and thin windows
 
-- **0 new reviews:** a short pulse states "no new reviews" with the window dates, plus any support signals; no explainer. It is still published, so the Monday cadence stays visible (edge-case 2.2).
+- **0 new reviews, or reviews with no reportable theme:** a short pulse written by code states "no new reviews" (or "No recurring theme stood out") with the window dates, plus any support signals; no themes, quotes, action ideas, trend or explainer. It is still published and the window is claimed, so the Monday cadence stays visible and the next window starts where this one ended (edge-cases 2.2 and 2.10, task 2.16).
 - **Fewer than 3 themes or quotes:** report what exists; never pad (edge-case 2.10).
 - **No fee theme, or the corpus lacks the topic:** skip the explainer and log the reason.
 
@@ -957,7 +957,7 @@ Capstone-grade implementation: users defined in config with hashed passwords (or
 | `POST /api/drafts/{id}/refine` | Refinement feedback | **409** after 5 rounds |
 | `POST /api/runs/ingestion` | Manual ingestion | **409** if a run holds the lock |
 | `POST /api/runs/weekly` | Manual weekly run | **409** if a run holds the lock |
-| `POST /api/pulses/{id}/republish` | Re-run publish steps for a `partially_published` pulse | Idempotent |
+| `POST /api/pulses/{id}/republish` | Re-run publish steps for a `partially_published` pulse | Idempotent; **409** if the pulse is `published` or a preview, if another republish runs, or if the last Docs append may have landed (`docs_uncertain`: check the Doc, then send `docs_confirmed_absent`). Built in task 2.18 with a bearer token (`API_TOKEN`) as a stopgap that fails closed until the §10.3 sessions and roles exist; also a dispatched GitHub workflow, since the hosted app is not running yet |
 | `GET /api/runs/{id}` | Run log and alerts | |
 | `GET /api/pulses`, `GET /api/pulses/{id}` | Pulses with themes, review IDs, signals | |
 | `GET /api/reviews/{synthetic_id}` | Redacted review (traceability click-through) | |

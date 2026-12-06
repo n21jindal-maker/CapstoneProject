@@ -46,6 +46,8 @@ from src.weekly_loop.fee_explainer import FeeExplainer
 from src.weekly_loop.pulse_generator import (
     MAX_WORDS,
     N_ACTIONS,
+    QUIET_NO_REVIEWS,
+    QUIET_NO_THEMES,
     PulseDraft,
     _fmt,
     count_words,
@@ -145,9 +147,12 @@ class Validators:
                 if _fmt(stamp) not in text:
                     add("window_not_in_text", stamp.isoformat())
 
-        self._check_themes(draft, by_id, add)
-        self._check_quotes(draft, by_id, add)
-        self._check_actions(draft, add)
+        if draft.quiet:
+            self._check_quiet(draft, reviews, add)
+        else:
+            self._check_themes(draft, by_id, add)
+            self._check_quotes(draft, by_id, add)
+            self._check_actions(draft, add)
         self._check_signals(draft, add)
         self._check_trends(draft, add)
         # The review IDs the pulse cites are system-generated random UUIDs, and about 1 in 250 ends in
@@ -224,6 +229,33 @@ class Validators:
                 add("action_theme_not_named", f"idea {i}, {a.theme_id}")
             if a.text not in draft.text:
                 add("action_not_in_text", f"idea {i}")
+
+    @staticmethod
+    def _check_quiet(draft: PulseDraft, reviews: Sequence[Review], add) -> None:
+        """
+        A quiet pulse (task 2.16) reports nothing it cannot back: no themes, quotes or ideas, no trend,
+        and a review count that matches both the claimed reviews and the reason it gives.
+        """
+        if draft.quiet not in ("no_reviews", "no_themes"):
+            add("quiet_reason_unknown", draft.quiet)
+        if draft.themes or draft.quotes or draft.actions:
+            add("quiet_has_content", "a quiet pulse carries no themes, quotes or action ideas")
+        if draft.trends is not None:
+            add("quiet_has_trend")
+        if draft.review_count != len(reviews):
+            add(
+                "quiet_count_mismatch", f"{draft.review_count} stated, {len(reviews)} in the window"
+            )
+        if draft.quiet == "no_reviews":
+            if reviews:
+                add("quiet_not_empty", f"{len(reviews)} reviews in the window")
+            if QUIET_NO_REVIEWS not in draft.text:
+                add("quiet_phrase_missing", "no_reviews")
+        elif draft.quiet == "no_themes":
+            if not reviews:
+                add("quiet_empty_but_themes_claimed")
+            if QUIET_NO_THEMES not in draft.text:
+                add("quiet_phrase_missing", "no_themes")
 
     def _check_signals(self, draft: PulseDraft, add) -> None:
         for i, s in enumerate(draft.support_signals, 1):

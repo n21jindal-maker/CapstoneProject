@@ -153,6 +153,11 @@ class ReviewFetcher:
         while pages < self._max_pages:
             raw, token = await self._page(token)
             pages += 1
+            if pages == 1 and not raw:
+                # The newest page of a live app is never empty, even in a week with nothing new (it then
+                # holds older reviews). An empty first page means a blocked scraper or the wrong app, and
+                # reading it as "no new reviews" would publish a false quiet pulse (task 2.16).
+                raise ReviewFetchError("the Play Store returned no reviews at all")
             oldest: datetime | None = None
             for row in raw:
                 review = self._convert(row)

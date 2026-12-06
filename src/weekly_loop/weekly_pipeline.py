@@ -50,26 +50,30 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Literal
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.core.clock import Clock, system_clock
+from src.core.config import settings
 from src.core.db import FeeExplainer, PipelineRun, Pulse, Theme, ThemeReview
 from src.core.logging import get_logger
 from src.core.runs import PipelineBusy, finish_run, raise_alert, start_run
-from src.core.taxonomy import FEE_THEME
+from src.core.taxonomy import FEE_THEME, taxonomy
 from src.mcp_integrations.workspace_mcp import McpNotConfigured
 from src.weekly_loop.clusterer import ClustererUnavailable, ReviewClusterer
 from src.weekly_loop.docs_publisher import DocsNotConfigured, DocsPublisher
-from src.weekly_loop.fee_explainer import FeeExplainerGenerator
+from src.weekly_loop.fee_explainer import ExplainerOutcome, FeeExplainerGenerator
 from src.weekly_loop.gmail_publisher import GmailNotConfigured, GmailPublisher
 from src.weekly_loop.publishing import window_label
 from src.weekly_loop.pulse_generator import (
     EmptyWindow,
+    PulseDraft,
     PulseGenerationFailed,
     PulseGenerator,
     PulseUnavailable,
@@ -81,10 +85,11 @@ from src.weekly_loop.pulse_window import (
     preview_window,
     unclaimed_reviews,
 )
+from src.weekly_loop.review_backup import usable_backup
 from src.weekly_loop.review_fetcher import ReviewFetcher, ReviewFetchError
 from src.weekly_loop.review_redactor import redact_reviews
 from src.weekly_loop.review_store import store_reviews
-from src.weekly_loop.trends import compute_trends
+from src.weekly_loop.trends import TrendReport, compute_trends
 from src.weekly_loop.validators import Validators
 
 log = get_logger(__name__)
@@ -201,6 +206,7 @@ class WeeklyPipeline:
         validators: Validators | None = None,
         docs: DocsPublisher | None = None,
         gmail: GmailPublisher | None = None,
+        backup_path: Path | None = None,
         clock: Clock = system_clock,
     ) -> None:
         self._fetcher = fetcher or ReviewFetcher(clock=clock)
@@ -210,6 +216,7 @@ class WeeklyPipeline:
         self._validators = validators or Validators()
         self._docs = docs or DocsPublisher()
         self._gmail = gmail or GmailPublisher()
+        self._backup_path = Path(backup_path or settings.reviews_backup_path)
         self._clock = clock
 
     # ── Public API ─────────────────────────────────────────────────────────────
@@ -282,15 +289,13 @@ class WeeklyPipeline:
                 info["stale_corpus"] = stale
 
         # fetch -> redact -> store: after this the run's data is in the database and committed.
+        # If the Play Store cannot be reached, a newer backup file may stand in (task 2.17).
         async with _step("fetch_store", steps) as rec:
-            try:
-                fetched = await self._fetcher.fetch(session)
-            except ReviewFetchError:
-                raise _Stop("failed", "fetch_failed") from None
-            redacted, rstats = redact_reviews(fetched.reviews)
+            raw_reviews, fetch_summary = await self._fetch(session, rec, info)
+            redacted, rstats = redact_reviews(raw_reviews)
             stored = await store_reviews(session, redacted, clock=self._clock)
             await session.commit()
-            rec.update(fetched.summary() | {"redacted_out": rstats.reviews_out} | stored.summary())
+            rec.update(fetch_summary | {"redacted_out": rstats.reviews_out} | stored.summary())
 
         # The cut-off is taken after storing, so everything just stored is inside the window.
         cutoff = self._clock.now()
@@ -300,69 +305,14 @@ class WeeklyPipeline:
             except WindowError:
                 raise _Stop("failed", "window_error") from None
             reviews = await unclaimed_reviews(session, cutoff)
-            if not reviews:
-                raise _Stop("failed", "empty_window")  # the "no new reviews" pulse is task 2.16
             rec.update(reviews=len(reviews), is_first=window.is_first)
             info["review_count"] = len(reviews)
 
-        async with _step("cluster", steps) as rec:
-            try:
-                clustered = await self._clusterer.cluster(
-                    session,
-                    reviews,
-                    window.window_start,
-                    window.window_end,
-                    checkpoint=session.commit,
-                )
-            except ClustererUnavailable:
-                raise _Stop("failed", "clusterer_unavailable") from None
-            await session.commit()
-            rec.update(
-                top_themes=len(clustered.top_themes),
-                other_share=round(clustered.other_share, 3),
-                taxonomy_review=clustered.taxonomy_review,
-            )
-            if (
-                clustered.incomplete
-            ):  # rate limit mid-run: labels are saved, the next trigger resumes
-                raise _Stop("failed", f"labelling_incomplete:{clustered.stats.stopped_reason}")
-            info["taxonomy_review"] = clustered.taxonomy_review
-
-        # Week-on-week comparison with the latest real pulse (a preview is never the reference).
-        async with _step("trends", steps) as rec:
-            trends = await compute_trends(
-                session, clustered.top_themes, window.review_count, clustered.taxonomy_version
-            )
-            rec.update(trends.summary())
-            info["trend_status"] = trends.status
-
-        async with _step("pulse", steps) as rec:
-            try:
-                draft = await self._generator.generate(
-                    clustered,
-                    reviews,
-                    window,
-                    previous_taxonomy_version=trends.previous_taxonomy_version,
-                    trends=trends,
-                )
-            except EmptyWindow:
-                raise _Stop("failed", "no_reportable_theme") from None
-            except PulseUnavailable:
-                raise _Stop("failed", "pulse_unavailable") from None
-            except PulseGenerationFailed as exc:
-                raise _Stop("failed", f"pulse_generation_failed:{exc}") from None
-            rec.update(words=draft.word_count, tokens=draft.tokens, model=draft.model)
-
-        async with _step("explainer", steps) as rec:
-            outcome = await self._explainer.generate(clustered.top_fee_confusion)
-            explainer = outcome.explainer
-            rec.update(
-                fee_topic=outcome.fee_topic,
-                skipped=outcome.skipped_reason,
-                fallback=explainer.fallback_reason if explainer else None,
-            )
-            if outcome.skipped_reason:
-                rec["_status"] = "skipped"
+        # Themes, trends, pulse and explainer; a window with nothing to report gets a quiet pulse (2.16).
+        clustered, trends, draft, outcome = await self._analyse(
+            session, reviews, window, steps, info
+        )
+        explainer = outcome.explainer
 
         async with _step("validate", steps) as rec:
             report = self._validators.validate(draft, reviews, explainer)
@@ -413,7 +363,10 @@ class WeeklyPipeline:
                 if explainer is not None:
                     await self._add_canonical(session, pulse_id, explainer)
             await session.commit()
-            rec.update(claimed=claimed.review_count, themes=len(clustered.clusters))
+            rec.update(
+                claimed=claimed.review_count,
+                themes=len(clustered.clusters) if clustered is not None else 0,
+            )
         label = window_label(claimed.window_start, claimed.window_end)
         explainer_text = explainer.text if explainer else None
 
@@ -424,9 +377,12 @@ class WeeklyPipeline:
             docs_status, doc_url = await self._publish_docs(
                 pulse_id, label, draft.text, explainer_text, report
             )
+            pulse.docs_status = (
+                docs_status  # republish (2.18) reads this: uncertain is never retried blindly
+            )
             if doc_url:
                 pulse.doc_url = doc_url
-                await session.commit()
+            await session.commit()
             rec.update(result=docs_status)
             if docs_status not in ("published", "skipped"):
                 rec["_status"] = "failed"
@@ -434,9 +390,10 @@ class WeeklyPipeline:
             gmail_status, draft_id = await self._publish_gmail(
                 pulse_id, label, draft.text, explainer_text, report, pulse.gmail_draft_id
             )
+            pulse.gmail_status = gmail_status
             if draft_id:
                 pulse.gmail_draft_id = draft_id
-                await session.commit()
+            await session.commit()
             rec.update(result=gmail_status)
             if gmail_status not in ("created", "skipped"):
                 rec["_status"] = "failed"
@@ -467,6 +424,107 @@ class WeeklyPipeline:
             trigger=trigger,
         )
 
+    async def _fetch(
+        self, session: AsyncSession, rec: dict[str, Any], info: dict[str, Any]
+    ) -> tuple[Sequence[Any], dict[str, Any]]:
+        """The Play Store reviews, or, when it cannot be reached, a backup that is newer than the last
+        successful fetch. Without either the run fails closed (``fetch_failed``)."""
+        try:
+            fetched = await self._fetcher.fetch(session)
+        except ReviewFetchError:
+            backup, why = await usable_backup(session, self._backup_path, self._clock.now())
+            if backup is None:
+                rec["backup"] = why
+                raise _Stop("failed", "fetch_failed", backup=why) from None
+            info["degraded_source"] = "backup"
+            info["backup_saved_at"] = backup.saved_at.isoformat()
+            rec["_status"] = "skipped"
+            return backup.reviews, {"source": "backup", "fetched": len(backup.reviews)}
+        return fetched.reviews, fetched.summary()
+
+    async def _analyse(
+        self,
+        session: AsyncSession,
+        reviews: Sequence[Any],
+        window: Any,
+        steps: list[StepRecord],
+        info: dict[str, Any],
+    ) -> tuple[Any, TrendReport | None, PulseDraft, ExplainerOutcome]:
+        """Cluster, compare with last time, write the pulse and the explainer."""
+        clustered = None
+        if reviews:
+            async with _step("cluster", steps) as rec:
+                try:
+                    clustered = await self._clusterer.cluster(
+                        session,
+                        reviews,
+                        window.window_start,
+                        window.window_end,
+                        checkpoint=session.commit,
+                    )
+                except ClustererUnavailable:
+                    raise _Stop("failed", "clusterer_unavailable") from None
+                await session.commit()
+                rec.update(
+                    top_themes=len(clustered.top_themes),
+                    other_share=round(clustered.other_share, 3),
+                    taxonomy_review=clustered.taxonomy_review,
+                )
+                if (
+                    clustered.incomplete
+                ):  # rate limit mid-run: labels are saved, the next trigger resumes
+                    raise _Stop("failed", f"labelling_incomplete:{clustered.stats.stopped_reason}")
+                info["taxonomy_review"] = clustered.taxonomy_review
+
+        # Nothing to report (edge-cases 2.2 and 2.10): no review at all, or none that fits a reportable
+        # theme. The pulse says so, by code, and is still published; no explainer, nothing padded.
+        quiet = "no_reviews" if not reviews else None
+        if clustered is not None and not clustered.top_themes:
+            quiet = "no_themes"
+        if quiet is not None:
+            async with _step("quiet", steps) as rec:
+                version = clustered.taxonomy_version if clustered is not None else taxonomy.version
+                draft = self._generator.generate_quiet(window, quiet, taxonomy_version=version)
+                rec.update(reason=quiet, words=draft.word_count)
+                info["quiet"] = quiet
+            return clustered, None, draft, ExplainerOutcome(None, skipped_reason="quiet_window")
+
+        # Week-on-week comparison with the latest real pulse (a preview is never the reference).
+        async with _step("trends", steps) as rec:
+            trends = await compute_trends(
+                session, clustered.top_themes, window.review_count, clustered.taxonomy_version
+            )
+            rec.update(trends.summary())
+            info["trend_status"] = trends.status
+
+        async with _step("pulse", steps) as rec:
+            try:
+                draft = await self._generator.generate(
+                    clustered,
+                    reviews,
+                    window,
+                    previous_taxonomy_version=trends.previous_taxonomy_version,
+                    trends=trends,
+                )
+            except EmptyWindow:
+                raise _Stop("failed", "no_reportable_theme") from None
+            except PulseUnavailable:
+                raise _Stop("failed", "pulse_unavailable") from None
+            except PulseGenerationFailed as exc:
+                raise _Stop("failed", f"pulse_generation_failed:{exc}") from None
+            rec.update(words=draft.word_count, tokens=draft.tokens, model=draft.model)
+
+        async with _step("explainer", steps) as rec:
+            outcome = await self._explainer.generate(clustered.top_fee_confusion)
+            rec.update(
+                fee_topic=outcome.fee_topic,
+                skipped=outcome.skipped_reason,
+                fallback=outcome.explainer.fallback_reason if outcome.explainer else None,
+            )
+            if outcome.skipped_reason:
+                rec["_status"] = "skipped"
+        return clustered, trends, draft, outcome
+
     # ── Persistence ────────────────────────────────────────────────────────────
 
     @staticmethod
@@ -476,7 +534,7 @@ class WeeklyPipeline:
             pulse_window_id=window_id,
             status=status,
             taxonomy_version=draft.taxonomy_version,
-            trend_json=trends.to_json(),
+            trend_json=trends.to_json() if trends is not None else None,
             content=draft.text,
             word_count=count_words(draft.text),
         )
@@ -495,8 +553,8 @@ class WeeklyPipeline:
 
     def _add_pulse(self, session, pulse_id, claimed, draft, clustered, trends) -> None:
         session.add(self._pulse_row(pulse_id, claimed.pulse_window_id, "validated", draft, trends))
-        top = {c.theme_id for c in clustered.top_themes}
-        for c in clustered.clusters:
+        top = {c.theme_id for c in clustered.top_themes} if clustered is not None else set()
+        for c in clustered.clusters if clustered is not None else ():
             subtopic_of = {rid: sub for sub, rids in c.subtopic_review_ids.items() for rid in rids}
             row_id = f"{claimed.pulse_window_id}:{c.theme_id}"
             session.add(
@@ -591,6 +649,16 @@ class WeeklyPipeline:
                 category="weekly_loop",
                 outcome=result.outcome,
                 reason=result.reason,
+            )
+        if result.info.get("degraded_source"):
+            await raise_alert(
+                session,
+                "degraded_source",
+                "The Play Store fetch failed; this run used the backup file saved at "
+                f"{result.info.get('backup_saved_at')}.",
+                "warning",
+                run,
+                self._clock,
             )
         if result.info.get("stale_corpus"):
             await raise_alert(

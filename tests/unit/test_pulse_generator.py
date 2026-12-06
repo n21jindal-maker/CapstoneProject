@@ -460,3 +460,66 @@ class TestPerTaskProvider:
         a, b = llm.llm_client_for("pulse"), llm.llm_client_for("pulse")
         assert a is b and a is not llm.llm_client and a.provider_name == "gemini"
         assert built == ["gemini-pulse-model"]
+
+
+class TestQuietPulse:
+    """A window with nothing to report gets a short pulse written by code, never padded (task 2.16)."""
+
+    EMPTY = SimpleNamespace(
+        window_start=START,
+        window_end=END,
+        review_count=0,
+        first_review_date=None,
+        last_review_date=None,
+    )
+
+    def test_no_reviews_says_so_without_calling_a_model(self):
+        model = Model(GOOD_ACTIONS)
+        draft = generator(model).generate_quiet(self.EMPTY, "no_reviews", taxonomy_version=2)
+        assert (
+            draft.text.splitlines()[0]
+            == "Weekly Pulse: 23 Nov 2026 to 30 Nov 2026 (IST), no new reviews"
+        )
+        assert "No new Play Store reviews arrived in this window." in draft.text
+        assert model.calls == []
+        assert (draft.quiet, draft.model, draft.tokens, draft.taxonomy_version) == (
+            "no_reviews",
+            "none",
+            0,
+            2,
+        )
+        assert draft.themes == () and draft.quotes == () and draft.actions == ()
+        assert draft.word_count == count_words(draft.text) <= MAX_WORDS
+
+    def test_reviews_without_a_reportable_theme(self):
+        window = SimpleNamespace(
+            window_start=START,
+            window_end=END,
+            review_count=40,
+            first_review_date=date(2026, 11, 24),
+            last_review_date=date(2026, 11, 29),
+        )
+        draft = generator(Model(GOOD_ACTIONS)).generate_quiet(
+            window, "no_themes", taxonomy_version=2
+        )
+        assert "40 new reviews, dated 24 Nov 2026 to 29 Nov 2026" in draft.text
+        assert "No recurring theme stood out" in draft.text and draft.quiet == "no_themes"
+        assert draft.review_count == 40 and draft.themes == ()
+
+    def test_support_signals_are_kept_while_they_fit(self):
+        sig = SupportSignal("fees_charges:exit_load", 6, START, END)
+        draft = generator(Model(GOOD_ACTIONS)).generate_quiet(
+            self.EMPTY, "no_reviews", taxonomy_version=2, support_signals=[sig]
+        )
+        assert "Support signals" in draft.text and "fees_charges:exit_load: 6 tickets" in draft.text
+        assert draft.support_signals == (sig,) and draft.left_out == ()
+
+    def test_signals_that_would_break_the_cap_are_left_out(self):
+        many = [SupportSignal(f"fees_charges:signal{i}", 6, START, END) for i in range(40)]
+        draft = generator(Model(GOOD_ACTIONS)).generate_quiet(
+            self.EMPTY, "no_reviews", taxonomy_version=2, support_signals=many
+        )
+        assert draft.word_count <= MAX_WORDS  # the cap holds
+        assert 0 < len(draft.support_signals) < 40 and len(draft.left_out) == 40 - len(
+            draft.support_signals
+        )

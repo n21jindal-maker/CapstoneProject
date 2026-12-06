@@ -491,3 +491,64 @@ class TestReviewIdsAreNotPii:
         )
         bad = replace(draft, text=draft.text + "\nref 670232600201")
         assert "pii_found" in codes(v.validate_pulse(bad, rows))
+
+
+class TestQuietPulse:
+    """A quiet pulse (task 2.16) reports nothing it cannot back."""
+
+    @staticmethod
+    def quiet(reason="no_reviews", n=0, **kw):
+        if reason == "no_reviews":
+            text = "Weekly Pulse: 24 Nov 2026 to 1 Dec 2026 (IST), no new reviews\n\nNo new Play Store reviews arrived in this window."
+        else:
+            text = f"Weekly Pulse: 24 Nov 2026 to 1 Dec 2026 (IST), {n} new reviews\n\nNo recurring theme stood out: the reviews were general feedback."
+        base = dict(text=text, themes=(), quotes=(), actions=(), review_count=n, quiet=reason)
+        base.update(kw)
+        return _draft(**base)
+
+    def test_a_clean_empty_window_passes(self, v):
+        assert v.validate_pulse(self.quiet(), []) == []
+
+    def test_a_clean_no_themes_window_passes(self, v):
+        assert v.validate_pulse(self.quiet("no_themes", 4), REVIEW_ROWS) == []
+
+    def test_the_regular_rules_do_not_apply_to_a_quiet_pulse(self, v):
+        out = codes(v.validate_pulse(self.quiet(), []))
+        assert not {"theme_count", "action_count", "quote_missing"} & set(out)
+
+    def test_it_must_not_carry_themes_quotes_or_ideas(self, v):
+        assert "quiet_has_content" in codes(v.validate_pulse(self.quiet(themes=THEMES), []))
+        assert "quiet_has_content" in codes(v.validate_pulse(self.quiet(actions=ACTIONS), []))
+
+    def test_it_must_not_carry_a_trend(self, v):
+        from src.weekly_loop.trends import TrendReport
+
+        assert "quiet_has_trend" in codes(
+            v.validate_pulse(self.quiet(trends=TrendReport("baseline")), [])
+        )
+
+    def test_the_stated_count_must_match_the_claimed_reviews(self, v):
+        assert "quiet_count_mismatch" in codes(v.validate_pulse(self.quiet(review_count=3), []))
+        assert "quiet_count_mismatch" in codes(
+            v.validate_pulse(self.quiet("no_themes", 9), REVIEW_ROWS)
+        )
+
+    def test_no_reviews_cannot_be_claimed_over_a_window_that_has_some(self, v):
+        out = codes(v.validate_pulse(self.quiet(review_count=4), REVIEW_ROWS))
+        assert "quiet_not_empty" in out
+
+    def test_no_themes_cannot_be_claimed_over_an_empty_window(self, v):
+        assert "quiet_empty_but_themes_claimed" in codes(
+            v.validate_pulse(self.quiet("no_themes", 0), [])
+        )
+
+    def test_the_phrase_must_be_in_the_text(self, v):
+        bad = self.quiet(text="Weekly Pulse: 24 Nov 2026 to 1 Dec 2026 (IST), all quiet")
+        assert "quiet_phrase_missing" in codes(v.validate_pulse(bad, []))
+
+    def test_an_unknown_reason(self, v):
+        assert "quiet_reason_unknown" in codes(v.validate_pulse(self.quiet(quiet="whatever"), []))
+
+    def test_the_scans_still_apply(self, v):
+        bad = self.quiet(text=self.quiet().text + "\nCall 9876543210")
+        assert "pii_found" in codes(v.validate_pulse(bad, []))

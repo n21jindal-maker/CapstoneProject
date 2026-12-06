@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.clock import Clock, system_clock
 from src.core.db import Alert, PipelineRun
 
-Pipeline = Literal["ingestion", "weekly_loop"]
+Pipeline = Literal["ingestion", "weekly_loop", "republish"]
 Trigger = Literal["scheduled", "manual", "catch_up"]
 FinalStatus = Literal[
     "succeeded",

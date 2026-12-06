@@ -267,6 +267,11 @@ class Pulse(Base):
     word_count: Mapped[int] = mapped_column(Integer)
     doc_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     gmail_draft_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    #: How the last Docs / Gmail attempt ended (published, skipped, failed, uncertain, not_configured /
+    #: created, skipped, failed, not_configured). The Docs MCP server cannot read a Doc, so ``uncertain``
+    #: (the append may have landed) is what stops a republish from appending the pulse twice (task 2.18).
+    docs_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    gmail_status: Mapped[str | None] = mapped_column(String(24), nullable=True)
     generated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 

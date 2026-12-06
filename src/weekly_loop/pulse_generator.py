@@ -32,7 +32,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from src.core.clock import to_ist
 from src.core.compliance_patterns import ComplianceScanner, compliance_scanner
@@ -138,9 +138,13 @@ class PulseDraft:
     themes_without_quote: tuple[str, ...] = ()  # no eligible review: reported as-is, never padded
     left_out: tuple[str, ...] = field(default_factory=tuple)  # optional parts that did not fit
     trends: TrendReport | None = None  # week-on-week comparison (task 2.15)
+    #: "" for a regular pulse; "no_reviews" or "no_themes" for a quiet one (task 2.16): short, honest,
+    #: still published, with no themes, quotes, action ideas or explainer.
+    quiet: str = ""
 
     def summary(self) -> dict[str, Any]:
         return {
+            "quiet": self.quiet,
             "words": self.word_count,
             "themes": len(self.themes),
             "quotes": len(self.quotes),
@@ -160,6 +164,32 @@ def _fmt(d: date | datetime) -> str:
     if isinstance(d, datetime):
         d = to_ist(d).date()
     return f"{d.day} {d.strftime('%b %Y')}"
+
+
+#: The two quiet pulses (task 2.16). The phrases are what the validators look for.
+QUIET_NO_REVIEWS = "no new reviews"
+QUIET_NO_THEMES = "No recurring theme stood out"
+QUIET_PROMPT_VERSION = "pulse.quiet.v1"
+
+
+def _with_support_signals(
+    text: str, signals: Sequence[SupportSignal], left_out: list[str]
+) -> tuple[str, list[SupportSignal]]:
+    """Append the support-signal block while the whole pulse stays within the word cap."""
+    kept: list[SupportSignal] = []
+    if signals:
+        block = ["Support signals"]
+        for s in signals:
+            line = f"{s.cluster_key}: {s.count} tickets, {_fmt(s.window_start)} to {_fmt(s.window_end)}"
+            trial = "\n".join([*block, line])
+            if count_words(text + "\n\n" + trial) <= MAX_WORDS:
+                block.append(line)
+                kept.append(s)
+            else:
+                left_out.append(f"support_signal:{s.cluster_key}")
+        if kept:
+            text += "\n\n" + "\n".join(block)
+    return text, kept
 
 
 class PulseGenerator:
@@ -402,6 +432,64 @@ class PulseGenerator:
         log.info("pulse_generated", category="weekly_loop", **draft.summary())
         return draft
 
+    def generate_quiet(
+        self,
+        window: Any,
+        reason: Literal["no_reviews", "no_themes"],
+        *,
+        taxonomy_version: int,
+        support_signals: Sequence[SupportSignal] = (),
+    ) -> PulseDraft:
+        """
+        The pulse for a window with nothing to report (task 2.16, edge-cases 2.2 and 2.10). Written by code,
+        without a model: it says what happened and invents nothing. ``no_reviews``: nothing arrived in the
+        window. ``no_themes``: reviews arrived, but none fell into a reportable theme (all general
+        feedback or ``other``), so there is no top 3 to pad. It is still published, so the Monday cadence
+        stays visible; there is no explainer (nothing to explain).
+        """
+        header = f"Weekly Pulse: {_fmt(window.window_start)} to {_fmt(window.window_end)} (IST)"
+        if reason == "no_reviews":
+            lines = [
+                f"{header}, {QUIET_NO_REVIEWS}",
+                "",
+                "No new Play Store reviews arrived in this window.",
+            ]
+        else:
+            header += f", {window.review_count} new reviews"
+            if window.first_review_date and window.last_review_date:
+                header += (
+                    f", dated {_fmt(window.first_review_date)} to {_fmt(window.last_review_date)}"
+                )
+            lines = [
+                header,
+                "",
+                f"{QUIET_NO_THEMES}: the reviews were general feedback or did not fit a reportable theme.",
+            ]
+        left_out: list[str] = []
+        text, kept = _with_support_signals("\n".join(lines), tuple(support_signals), left_out)
+        draft = PulseDraft(
+            text=text,
+            word_count=count_words(text),
+            themes=(),
+            quotes=(),
+            actions=(),
+            support_signals=tuple(kept),
+            taxonomy_note=None,
+            window_start=window.window_start,
+            window_end=window.window_end,
+            review_count=window.review_count,
+            first_review_date=window.first_review_date,
+            last_review_date=window.last_review_date,
+            taxonomy_version=taxonomy_version,
+            prompt_version=QUIET_PROMPT_VERSION,
+            model="none",
+            tokens=0,
+            left_out=tuple(left_out),
+            quiet=reason,
+        )
+        log.info("pulse_generated", category="weekly_loop", **draft.summary())
+        return draft
+
     # ── Assembly (code) ────────────────────────────────────────────────────────
 
     def _assemble(
@@ -454,19 +542,7 @@ class PulseGenerator:
                 left_out.append("taxonomy_note")
                 note = None
 
-        kept: list[SupportSignal] = []
-        if signals:
-            block = ["Support signals"]
-            for s in signals:
-                line = f"{s.cluster_key}: {s.count} tickets, {_fmt(s.window_start)} to {_fmt(s.window_end)}"
-                trial = "\n".join(block + [line])
-                if count_words(text + "\n\n" + trial) <= MAX_WORDS:
-                    block.append(line)
-                    kept.append(s)
-                else:
-                    left_out.append(f"support_signal:{s.cluster_key}")
-            if kept:
-                text += "\n\n" + "\n".join(block)
+        text, kept = _with_support_signals(text, signals, left_out)
 
         return PulseDraft(
             text=text,
