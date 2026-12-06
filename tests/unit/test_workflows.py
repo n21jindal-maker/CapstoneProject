@@ -166,10 +166,11 @@ class TestWeeklyJob:
         for flag in ("--event", "--cron", "--output"):
             assert flag in gate
 
-    def test_production_settings_and_a_fixed_hash_secret(self, weekly):
+    def test_production_settings(self, weekly):
         (job,) = weekly["jobs"].values()
+        # Production, not development: development turns on SQL echo, which would print review text
+        # (statements with their parameters) into a public Actions log.
         assert job["env"]["APP_ENV"] == "production"
-        assert job["env"]["HASH_SECRET"] == "${{ secrets.HASH_SECRET }}"
         assert job["env"]["MCP_SERVER_URL"] == "${{ secrets.MCP_SERVER_URL }}"
 
     def test_secrets_are_checked_but_never_printed(self, weekly):
@@ -177,7 +178,7 @@ class TestWeeklyJob:
             run = s.get("run", "")
             if "HASH_SECRET" in run or "API_KEY" in run:
                 assert 'echo "$' not in run and "echo $" not in run
-        assert "HASH_SECRET is not set" in step(weekly, "Check required secrets")["run"]
+        assert "no LLM key is set" in step(weekly, "Check required secrets")["run"]
 
     def test_a_manual_dispatch_can_allow_a_fresh_state_once(self, weekly):
         inputs = triggers(weekly)["workflow_dispatch"]["inputs"]
@@ -258,3 +259,40 @@ class TestRepublishWorkflow:
     def test_the_state_is_saved_even_when_the_republish_fails(self, wf):
         for name in ("Save state", "Upload state backup"):
             assert step(wf, name)["if"] == "always() && hashFiles('data/groww_loop.db') != ''"
+
+
+class TestHashSecretIsOptional:
+    """HASH_SECRET is used when set, and a fixed public value otherwise (never random, never required)."""
+
+    FALLBACK = "${{ secrets.HASH_SECRET || 'ci-only-not-a-real-secret' }}"
+
+    @pytest.mark.parametrize("name", ["weekly-pulse", "republish-pulse"])
+    def test_the_secret_is_optional_with_a_fixed_fallback(self, name):
+        (job,) = load(name)["jobs"].values()
+        assert job["env"]["HASH_SECRET"] == self.FALLBACK
+
+    def test_both_workflows_use_the_same_fallback_so_their_hashes_agree(self):
+        values = {
+            next(iter(load(n)["jobs"].values()))["env"]["HASH_SECRET"]
+            for n in ("weekly-pulse", "republish-pulse")
+        }
+        assert len(values) == 1
+
+    @pytest.mark.parametrize("name", ["weekly-pulse", "republish-pulse"])
+    def test_nothing_checks_that_it_is_set(self, name):
+        for s in steps(load(name)):
+            assert "HASH_SECRET is not set" not in s.get("run", "")
+
+    @pytest.mark.parametrize("name", ["weekly-pulse", "republish-pulse"])
+    def test_the_fallback_is_a_constant_never_per_run(self, name):
+        text = (WORKFLOWS / f"{name}.yml").read_text(encoding="utf-8")
+        line = next(ln for ln in text.splitlines() if ln.strip().startswith("HASH_SECRET:"))
+        assert "run_id" not in line and "run_number" not in line and "uuid" not in line.lower()
+
+    def test_the_fallback_is_accepted_by_a_production_app(self):
+        """Production refuses only the development default, so the CI fallback must be a different value."""
+        from src.core.config import DEV_HASH_SECRET, Settings
+
+        assert DEV_HASH_SECRET != "ci-only-not-a-real-secret"
+        settings = Settings(app_env="production", hash_secret="ci-only-not-a-real-secret")
+        assert settings.is_production and settings.hash_secret == "ci-only-not-a-real-secret"

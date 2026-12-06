@@ -37,8 +37,11 @@ jobs:
     timeout-minutes: 45
     env:
       APP_ENV: production
-      # Keys the review dedup hash: it must be real and never change, or every review looks new.
-      HASH_SECRET: ${{ secrets.HASH_SECRET }}
+      # Keys the review dedup hash. Optional: the secret is used when it is set, otherwise this fixed public
+      # value. It must never change or be random per run, or every review would look new. A public key
+      # means the hashed review IDs can be recomputed by anyone who has the Play Store IDs, so set the
+      # secret if that matters to you (and use the same value if you export a backup file locally).
+      HASH_SECRET: ${{ secrets.HASH_SECRET || 'ci-only-not-a-real-secret' }}
       DATABASE_URL: sqlite+aiosqlite:///./data/groww_loop.db
       CHROMA_PERSIST_DIR: ./chroma_db
       LLM_PROVIDER: ${{ vars.LLM_PROVIDER || 'openai' }}
@@ -54,7 +57,6 @@ jobs:
     steps:
       - name: Check required secrets
         run: |
-          if [ -z "$HASH_SECRET" ]; then echo "::error::HASH_SECRET is not set"; exit 1; fi
           if [ -z "$OPENAI_API_KEY" ] && [ -z "$GEMINI_API_KEY" ]; then
             echo "::error::no LLM key is set (OPENAI_API_KEY or GEMINI_API_KEY)"; exit 1
           fi
