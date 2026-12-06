@@ -311,6 +311,8 @@ class Question(Base):
 
     question_id: Mapped[str] = mapped_column(String(64), primary_key=True, default=_uuid)
     text_redacted: Mapped[str] = mapped_column(Text)
+    #: How many PII spans the entry filter replaced (count only; never what they were). Task 3.1.
+    pii_redaction_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     received_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     status: Mapped[str] = mapped_column(String(32), default="pending")
     # status values: pending | in_progress | approved | rejected | flagged
